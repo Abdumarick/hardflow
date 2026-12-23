@@ -34,7 +34,7 @@ class DashboardController extends Controller
         return back();
     }
 
-    public function __invoke(Request $request, PaymentAccountBalanceAction $balances): View
+    public function __invoke(Request $request, PaymentAccountBalanceAction $balances): View|RedirectResponse
     {
         $businesses = $request->user()->is_super_admin
             ? Business::query()->with('branches')->orderBy('name')->get()
@@ -51,7 +51,11 @@ class DashboardController extends Controller
         $dashboardModules = collect();
         if ($currentBusiness && $currentBranch) {
             $can = fn (PermissionName $permission): bool => $request->user()->hasPermissionInBusiness($permission, $currentBusiness);
+            if ($can(PermissionName::StockManage) && ! $can(PermissionName::SalesView) && ! $can(PermissionName::ReportsView)) {
+                return redirect()->route('owner.stock.index');
+            }
             $dashboardModules = collect([
+                ['group' => __('ui.inventory'), 'label' => __('stock.title'), 'route' => 'owner.stock.index', 'icon' => 'K', 'visible' => $can(PermissionName::StockManage)],
                 ['group' => __('ui.operations'), 'label' => __('ui.dashboard'), 'route' => 'dashboard', 'icon' => 'D', 'visible' => true],
                 ['group' => __('ui.operations'), 'label' => __('ui.sales'), 'route' => 'owner.sales.index', 'icon' => 'S', 'visible' => $can(PermissionName::SalesView)],
                 ['group' => __('ui.operations'), 'label' => 'Invoices', 'route' => 'owner.invoices.index', 'icon' => 'I', 'visible' => $can(PermissionName::SalesView)],

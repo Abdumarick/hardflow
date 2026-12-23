@@ -37,7 +37,7 @@ class ImportProductsFromCsvAction
     ) {}
 
     /** @return array{created:int,updated:int,unchanged:int,adjustments:int} */
-    public function execute(User $actor, Business $business, UploadedFile $file): array
+    public function execute(User $actor, Business $business, UploadedFile $file, array $preview): array
     {
         $branch = app(TenantContext::class)->branch();
         $csv = new SplFileObject($file->getRealPath());
@@ -68,12 +68,18 @@ class ImportProductsFromCsvAction
         $processed = 0;
         $summary = ['created' => 0, 'updated' => 0, 'unchanged' => 0, 'adjustments' => 0];
 
-        return DB::transaction(function () use ($actor, $business, $branch, $csv, $header, &$processed, &$summary): array {
+        return DB::transaction(function () use ($actor, $business, $branch, $csv, $header, $preview, &$processed, &$summary): array {
+            $hash = hash_init('sha256');
             foreach ($csv as $index => $values) {
                 if ($index === 0) {
                     continue;
                 }
                 if (! is_array($values) || collect($values)->every(fn ($value) => trim((string) $value) === '')) {
+                    continue;
+                }
+                $line = $index + 1;
+                $decision = $preview['decisions'][$line] ?? null;
+                if (($decision['action'] ?? null) === 'skip') {
                     continue;
                 }
                 if ($processed >= 5000) {
@@ -84,8 +90,8 @@ class ImportProductsFromCsvAction
                 }
                 $values = array_pad($values, count($header), null);
                 $row = array_combine($header, array_slice($values, 0, count($header)));
-                $line = $index + 1;
                 $row = array_map(fn ($value) => is_string($value) ? trim(CsvText::normalize($value)) : $value, $row);
+                $row = $this->matcher->applyDecision($row, $decision);
                 $this->validateRow($row, $line, $branch !== null);
                 $name = $row['name'];
                 $unitName = $row['unit'];
@@ -97,17 +103,14 @@ class ImportProductsFromCsvAction
                 try {
                     $category = $this->reference(Category::class, $business->id, $row['category'] ?? null);
                     $brand = $this->reference(Brand::class, $business->id, $row['brand'] ?? null);
-                    $product = $this->matcher->match($business, $row);
+                    $product = $this->matcher->match($business, $row, $unit, $decision['action'] ?? null, lock: true);
+                    $this->matcher->recordMatch($hash, $line, $row, $unit, $product);
                     $isExisting = $product !== null;
                     $changed = false;
                     if ($product) {
-                        $baseUnit = $product->productUnits->firstWhere('is_base', true);
-                        if (! $baseUnit || $baseUnit->unit_id !== $unit->id) {
-                            throw ValidationException::withMessages(['unit' => 'The CSV unit differs from the existing base unit.']);
-                        }
                         $attributes = [
                             'name' => $name,
-                            'sku' => $row['sku'] ?: $product->sku,
+                            'sku' => $product->sku,
                             'barcode' => filled($row['barcode']) ? $row['barcode'] : $product->barcode,
                             'description' => filled($row['description']) ? $row['description'] : $product->description,
                             'category_id' => filled($row['category']) ? $category?->id : $product->category_id,
@@ -121,7 +124,7 @@ class ImportProductsFromCsvAction
                         }
                     } else {
                         $product = $this->createProduct->execute($actor, $business, [
-                            'name' => $name, 'sku' => $row['sku'] ?: null, 'barcode' => $row['barcode'] ?: null,
+                            'name' => $name, 'sku' => filled($row['sku']) ? $row['sku'] : null, 'barcode' => filled($row['barcode']) ? $row['barcode'] : null,
                             'description' => $row['description'] ?: null, 'category_id' => $category?->id,
                             'brand_id' => $brand?->id, 'unit_id' => $unit->id, 'is_stock_tracked' => true,
                         ]);
@@ -179,6 +182,9 @@ class ImportProductsFromCsvAction
 
             if ($processed === 0) {
                 throw ValidationException::withMessages(['file' => 'The CSV does not contain any product rows.']);
+            }
+            if (! hash_equals($preview['match_digest'] ?? '', hash_final($hash))) {
+                throw ValidationException::withMessages(['file' => 'Product matches changed after review. Nothing was imported. Recheck the saved CSV.']);
             }
 
             return $summary;

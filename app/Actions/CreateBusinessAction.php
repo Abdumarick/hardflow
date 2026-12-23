@@ -97,6 +97,7 @@ class CreateBusinessAction
 
             $ownerRole = $roles->get(DefaultRole::Owner->value);
             $ownerRole->permissions()->sync($permissions->pluck('id'));
+            $roles->get(DefaultRole::Storekeeper->value)->permissions()->sync([$permissions->get(PermissionName::StockManage->value)->id]);
             $roles->get(DefaultRole::Manager->value)->permissions()->sync(
                 $permissions->whereIn('slug', [PermissionName::UsersView->value, PermissionName::UsersUpdate->value])->pluck('id'),
             );

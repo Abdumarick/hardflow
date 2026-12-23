@@ -9,6 +9,7 @@ use App\Models\Product;
 use App\Models\StockBalance;
 use App\Models\StockMovement;
 use App\Models\User;
+use App\Support\StockAvailability;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -32,6 +33,10 @@ class ApplyStockMovementAction
             $after = bcadd($before, $delta, 4);
             if (bccomp($after, '0', 4) < 0) {
                 throw ValidationException::withMessages(['quantity' => 'This movement would make stock negative.']);
+            }
+            if ($status === StockStatus::Available && $type !== StockMovementType::SaleRelease && bccomp($delta, '0', 4) < 0
+                && bccomp(StockAvailability::lockedFree($branch->id, $product->id, $before), bcmul($delta, '-1', 4), 4) < 0) {
+                throw ValidationException::withMessages(['quantity' => __('stock.insufficient', ['product' => $product->name])]);
             }
             $movement = StockMovement::query()->create(['business_id' => $branch->business_id, 'branch_id' => $branch->id, 'product_id' => $product->id, 'stock_status' => $status, 'movement_type' => $type, 'quantity_delta' => $delta, 'balance_before' => $before, 'balance_after' => $after, 'unit_cost' => $unitCost, 'source_type' => $source?->getMorphClass(), 'source_id' => $source?->getKey(), 'performed_by' => $actor->id, 'reason' => $reason, 'occurred_at' => now()]);
             $balance->update(['quantity' => $after]);

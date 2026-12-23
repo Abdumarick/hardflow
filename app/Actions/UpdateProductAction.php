@@ -35,8 +35,17 @@ class UpdateProductAction
         }
 
         return DB::transaction(function () use ($actor, $product, $attributes, $sku, $barcode): Product {
-            $old = $product->only(['name', 'sku', 'barcode', 'category_id', 'brand_id', 'description', 'is_stock_tracked', 'tracks_expiry']);
+            $product = Product::lockForUpdate()->findOrFail($product->id);
+            $manufactured = $attributes['is_manufactured'] ?? $product->is_manufactured;
+            if ($manufactured && ! ($attributes['is_stock_tracked'] ?? $product->is_stock_tracked)) {
+                throw ValidationException::withMessages(['is_stock_tracked' => __('production.tracking')]);
+            }
+            if (! $manufactured && $product->is_manufactured && $product->hasSiteInventory()) {
+                throw ValidationException::withMessages(['is_manufactured' => __('production.move_first')]);
+            }
+            $old = $product->only(['name', 'sku', 'barcode', 'category_id', 'brand_id', 'description', 'is_stock_tracked', 'tracks_expiry', 'is_manufactured']);
             $product->update([
+                'is_manufactured' => $manufactured,
                 'name' => trim($attributes['name']), 'sku' => $sku, 'barcode' => $barcode,
                 'category_id' => $attributes['category_id'] ?? null, 'brand_id' => $attributes['brand_id'] ?? null,
                 'description' => $attributes['description'] ?? null,
@@ -57,6 +66,10 @@ class UpdateProductAction
         }
 
         return DB::transaction(function () use ($actor, $product, $active, $reason): Product {
+            $product = Product::lockForUpdate()->findOrFail($product->id);
+            if (! $active && $product->hasSiteInventory()) {
+                throw ValidationException::withMessages(['is_active' => __('production.move_first')]);
+            }
             $old = ['is_active' => $product->is_active];
             $product->update(['is_active' => $active]);
             $this->audit($actor, $product, $active ? 'product.activated' : 'product.deactivated', $old, ['is_active' => $active], $reason);

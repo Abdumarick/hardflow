@@ -9,6 +9,8 @@ use Illuminate\Support\Str;
 
 class Customer extends Model
 {
+    public const WALK_IN_NAME = 'Walk-in Customer';
+
     protected $fillable = ['business_id', 'name', 'phone', 'email', 'location', 'is_credit_customer', 'credit_limit', 'is_active'];
 
     protected static function booted(): void

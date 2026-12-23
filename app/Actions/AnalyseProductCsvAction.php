@@ -10,6 +10,7 @@ use App\Models\StockBalance;
 use App\Models\Unit;
 use App\Models\User;
 use App\Support\CsvText;
+use App\Support\ProductCsvConflict;
 use App\Support\ProductCsvMatcher;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -25,7 +26,7 @@ class AnalyseProductCsvAction
     public function __construct(private ProductCsvMatcher $matcher) {}
 
     /** @return array<string,mixed> */
-    public function execute(User $actor, Business $business, UploadedFile $file, ?int $branchId): array
+    public function execute(User $actor, Business $business, UploadedFile $file, ?int $branchId, array $decisions = []): array
     {
         $csv = new SplFileObject($file->getRealPath());
         $csv->setFlags(SplFileObject::READ_CSV | SplFileObject::SKIP_EMPTY | SplFileObject::DROP_NEW_LINE);
@@ -40,6 +41,9 @@ class AnalyseProductCsvAction
         $seenSkus = [];
         $seenBarcodes = [];
         $seenProducts = [];
+        $hash = hash_init('sha256');
+        $result['skipped'] = 0;
+        $result['decisions'] = $decisions;
 
         foreach ($csv as $index => $values) {
             if ($index === 0 || ! is_array($values) || collect($values)->every(fn ($value) => trim((string) $value) === '')) {
@@ -50,6 +54,12 @@ class AnalyseProductCsvAction
             }
             $line = $index + 1;
             $result['total']++;
+            $decision = $decisions[$line] ?? null;
+            if (($decision['action'] ?? null) === 'skip') {
+                $result['skipped']++;
+
+                continue;
+            }
             if (count($values) > count($header) && collect(array_slice($values, count($header)))->contains(fn ($value) => trim((string) $value) !== '')) {
                 $this->block($result, $line, 'The row contains more values than the CSV header.');
 
@@ -57,6 +67,7 @@ class AnalyseProductCsvAction
             }
             $row = array_merge(array_fill_keys(self::COLUMNS, ''), array_combine($header, array_slice(array_pad($values, count($header), null), 0, count($header))));
             $row = array_map(fn ($value) => is_string($value) ? trim(CsvText::normalize($value)) : $value, $row);
+            $row = $this->matcher->applyDecision($row, $decision);
             $validator = Validator::make($row, [
                 'name' => ['required', 'string', 'max:255'], 'sku' => ['nullable', 'string', 'max:255'],
                 'barcode' => ['nullable', 'string', 'max:255'], 'category' => ['nullable', 'string', 'max:255'],
@@ -98,9 +109,22 @@ class AnalyseProductCsvAction
             }
 
             try {
-                $product = $this->matcher->match($business, $row);
-            } catch (ValidationException $exception) {
-                $this->block($result, $line, collect($exception->errors())->flatten()->first());
+                $product = $this->matcher->match($business, $row, $unit, $decision['action'] ?? null);
+                $this->matcher->recordMatch($hash, $line, $row, $unit, $product);
+            } catch (ProductCsvConflict $exception) {
+                $comparison = $exception->comparison;
+                if ($comparison['can_create'] && count($result['errors']) < 100) {
+                    // Names alone are hints. Never choose between same-name products automatically.
+                    $comparison['same_name'] = $business->products()
+                        ->whereRaw('LOWER(name) = ?', [mb_strtolower($row['name'])])
+                        ->with('productUnits.unit')->orderBy('sku')->limit(10)->get()
+                        ->map(fn (Product $candidate) => [
+                            'sku' => $candidate->sku, 'barcode' => $candidate->barcode,
+                            'unit' => $candidate->productUnits->firstWhere('is_base', true)?->unit?->symbol,
+                            'active' => $candidate->is_active,
+                        ])->all();
+                }
+                $this->block($result, $line, $exception->getMessage(), $comparison);
 
                 continue;
             }
@@ -111,12 +135,6 @@ class AnalyseProductCsvAction
             }
             if ($product) {
                 $seenProducts[$product->id] = true;
-                $baseUnit = $product->productUnits->firstWhere('is_base', true);
-                if (! $baseUnit || $baseUnit->unit_id !== $unit->id) {
-                    $this->block($result, $line, 'The CSV unit differs from the existing base unit. Change units from Product Management.');
-
-                    continue;
-                }
                 $changes = $this->changes($product, $row, $branchId);
                 $metadataChanges = array_diff($changes, ['retail price', 'wholesale price', 'quantity (approval required)']);
                 if ($metadataChanges !== [] && ! $actor->hasPermissionInBusiness(PermissionName::ProductsUpdate, $business)) {
@@ -139,7 +157,9 @@ class AnalyseProductCsvAction
                 } else {
                     $result['updates']++;
                     if (count($result['update_rows']) < 100) {
-                        $result['update_rows'][] = ['row' => $line, 'name' => $product->name, 'changes' => $changes];
+                        $result['update_rows'][] = ['row' => $line, 'name' => $product->name, 'changes' => $changes,
+                            'new_name' => $row['name'], 'sku' => $product->sku, 'barcode' => $product->barcode,
+                            'new_barcode' => $row['barcode']];
                     }
                 }
             } else {
@@ -181,6 +201,7 @@ class AnalyseProductCsvAction
         }
 
         $result['missing_references']['units'] = array_values($result['missing_references']['units']);
+        $result['match_digest'] = hash_final($hash);
 
         return $result;
     }
@@ -252,11 +273,11 @@ class AnalyseProductCsvAction
     }
 
     /** @param array<string,mixed> $result */
-    private function block(array &$result, int $row, string $message): void
+    private function block(array &$result, int $row, string $message, ?array $comparison = null): void
     {
         $result['blocked']++;
         if (count($result['errors']) < 100) {
-            $result['errors'][] = ['row' => $row, 'message' => $message];
+            $result['errors'][] = ['row' => $row, 'message' => $message, 'comparison' => $comparison];
         }
     }
 }

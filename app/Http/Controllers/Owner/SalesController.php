@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Owner;
 
 use App\Actions\BorrowNeighbourStockAction;
 use App\Actions\CancelSaleAction;
+use App\Actions\ChangeProductPriceAction;
 use App\Actions\CompleteSaleCheckoutAction;
 use App\Actions\ConfirmGoodsReleaseAction;
 use App\Actions\ConfirmSaleAction;
@@ -14,6 +15,7 @@ use App\Actions\CreateQuotationAction;
 use App\Actions\CreateSaleAction;
 use App\Actions\DecideSaleReturnAction;
 use App\Actions\RequestSaleReturnAction;
+use App\Actions\ResolveSaleCustomerAction;
 use App\Actions\ReturnNeighbourStockAction;
 use App\Enums\PermissionName;
 use App\Http\Controllers\Controller;
@@ -26,34 +28,33 @@ use App\Models\Quotation;
 use App\Models\Sale;
 use App\Models\SaleReturn;
 use App\Models\StockBalance;
+use App\Support\PosCatalogue;
+use App\Support\SalePriceFloor;
+use App\Support\DocumentPdf;
 use App\Support\TenantContext;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class SalesController extends Controller
 {
-    public function index(Request $request, TenantContext $tenant): View
+    public function index(Request $request, TenantContext $tenant, PosCatalogue $catalogue): View
     {
         $business = $tenant->businessOrFail();
         abort_unless($request->user()->hasPermissionInBusiness(PermissionName::SalesView, $business), 403);
         $branch = $tenant->branch();
         abort_if($branch === null, 422, 'Select a branch first.');
 
-        $products = Product::query()->where('business_id', $business->id)->where('is_active', true)
-            ->with(['category', 'brand', 'productUnits' => fn ($query) => $query->where('can_sell', true)->where('is_active', true)->with(['unit', 'prices' => fn ($price) => $price->where('is_active', true)->where('current_slot', true)->with('priceLevel')])])->orderBy('name')->get();
-        $balances = StockBalance::query()->where('branch_id', $branch->id)->where('stock_status', 'available')->pluck('quantity', 'product_id');
-        $posProducts = $products->flatMap(fn (Product $product) => $product->productUnits->map(function ($unit) use ($product, $balances) {
-            $prices = $unit->prices->map(fn ($price) => ['level_id' => $price->price_level_id, 'level' => $price->priceLevel->name, 'amount' => (float) $price->amount])->values();
-
-            return ['id' => $product->public_id.'-'.$unit->id, 'product_unit_id' => $unit->id, 'name' => $product->name, 'sku' => $product->sku, 'barcode' => $product->barcode, 'image_url' => $product->image_path ? Storage::url($product->image_path) : null, 'category' => $product->category?->name ?? 'Uncategorized', 'brand' => $product->brand?->name, 'unit' => $unit->unit->symbol, 'conversion' => (float) $unit->conversion_factor, 'stock' => (float) ($balances[$product->id] ?? 0) / (float) $unit->conversion_factor, 'prices' => $prices, 'price' => (float) ($prices->first()['amount'] ?? 0), 'price_level_id' => $prices->first()['level_id'] ?? null];
-        })->filter(fn ($item) => $item['price_level_id'] !== null))->values();
+        $pos = $catalogue->build($business, $branch, $request->user(), $request->input('mode') === 'quotation');
         $perPage = in_array((int) $request->integer('per_page', 9), [6, 9, 12, 24], true) ? (int) $request->integer('per_page', 9) : 9;
         $saleSearch = trim((string) $request->input('sale_search'));
         $salesFilter = in_array($request->string('sales_filter')->toString(), ['draft', 'pending'], true) ? $request->string('sales_filter')->toString() : null;
         $sales = Sale::query()->where('branch_id', $branch->id)
-            ->with(['customer', 'items.product', 'items.productUnit.unit', 'releases.items'])
+            ->with(['customer', 'items.product', 'items.productUnit.unit', 'releases.items', 'stockCheck.keeper'])
             ->when($saleSearch !== '', fn ($query) => $query->where(fn ($query) => $query->where('sale_number', 'like', "%{$saleSearch}%")->orWhere('walk_in_name', 'like', "%{$saleSearch}%")->orWhereHas('customer', fn ($customer) => $customer->where('name', 'like', "%{$saleSearch}%"))))
             ->when($salesFilter === 'draft', fn ($query) => $query->where('status', 'draft'))
             ->when($salesFilter === 'pending', fn ($query) => $query->where('status', 'confirmed')->where(fn ($pending) => $pending->whereIn('payment_status', ['unpaid', 'partially_paid'])->orWhereIn('fulfillment_status', ['on_hold', 'partially_released'])))
@@ -64,12 +65,49 @@ class SalesController extends Controller
         return view('owner.sales.index', [
             'business' => $business, 'branch' => $branch,
             'salesFilter' => $salesFilter,
+            'canOverridePrice' => $request->user()->hasPermissionInBusiness(PermissionName::SalesOverridePrice, $business),
             'customers' => Customer::query()->where('business_id', $business->id)->orderBy('name')->get(),
-            'products' => $products, 'posProducts' => $posProducts, 'categories' => $posProducts->pluck('category')->unique()->sort()->values(),
+            ...$pos,
             'sales' => $sales,
             'quotations' => Quotation::query()->where('branch_id', $branch->id)->with(['customer', 'items.product'])->latest()->get(),
             'saleReturns' => SaleReturn::query()->where('branch_id', $branch->id)->with(['sale.customer', 'requester', 'items.saleItem.product'])->latest()->get(),
         ]);
+    }
+
+    public function initialPrice(Request $request, Product $product, TenantContext $tenant, ChangeProductPriceAction $action): JsonResponse
+    {
+        $business = $tenant->businessOrFail();
+        $branch = $tenant->branch();
+        $actor = $request->user();
+        abort_unless($branch && $actor->hasPermissionInBusiness(PermissionName::SalesView, $business)
+            && $actor->can('changePrice', $product) && $product->business_id === $business->id, 403);
+        $data = $request->validate([
+            'branch_id' => ['required', 'integer', 'in:'.$branch->id],
+            'product_unit_id' => ['required', 'integer'],
+            'price_level_id' => ['required', 'integer'],
+            'amount' => ['required', 'numeric', 'decimal:0,2', 'gt:0'],
+        ]);
+
+        return DB::transaction(function () use ($business, $branch, $product, $actor, $action, $data) {
+            $product = $business->products()->where('is_active', true)->lockForUpdate()->findOrFail($product->id);
+            $unit = $product->productUnits()->where('can_sell', true)->where('is_active', true)
+                ->whereHas('unit', fn ($q) => $q->where('is_active', true))->lockForUpdate()->findOrFail($data['product_unit_id']);
+            $level = $business->priceLevels()->where('is_active', true)->findOrFail($data['price_level_id']);
+            if ($unit->prices()->where('is_active', true)->where('current_slot', true)
+                ->whereHas('priceLevel', fn ($q) => $q->where('is_active', true))->lockForUpdate()->exists()) {
+                throw ValidationException::withMessages(['amount' => __('sales.already_priced')]);
+            }
+            $cost = StockBalance::where('branch_id', $branch->id)->where('product_id', $product->id)
+                ->where('stock_status', 'available')->value('average_cost') ?? '0';
+            $minimum = SalePriceFloor::perUnit((string) $cost, (string) $unit->conversion_factor);
+            if (SalePriceFloor::enforced($business) && bccomp((string) $data['amount'], $minimum, 2) < 0) {
+                throw ValidationException::withMessages(['amount' => __('sales.price_too_low')]);
+            }
+            $price = $action->execute($actor, $product, $unit, $level, (string) $data['amount'], 'Initial selling price set from POS');
+
+            return response()->json(['level_id' => $level->id, 'level' => $level->name,
+                'amount' => (float) $price->amount, 'below_cost' => false]);
+        });
     }
 
     public function storeCustomer(Request $request, TenantContext $tenant, CreateCustomerAction $action): RedirectResponse
@@ -78,6 +116,17 @@ class SalesController extends Controller
         $action->execute($request->user(), $tenant->businessOrFail(), $data);
 
         return back()->with('status', 'Customer created.');
+    }
+
+    public function selectCustomer(Request $request, TenantContext $tenant, ResolveSaleCustomerAction $action): JsonResponse
+    {
+        $data = $request->validate([
+            'walk_in_name' => ['required', 'string', 'max:255'],
+            'walk_in_phone' => ['nullable', 'string', 'max:30'],
+        ]);
+        $customer = $action->execute($request->user(), $tenant->businessOrFail(), $data);
+
+        return response()->json($customer->only('id', 'name', 'phone'));
     }
 
     public function storeSale(Request $request, TenantContext $tenant, CreateSaleAction $action): RedirectResponse
@@ -104,8 +153,14 @@ class SalesController extends Controller
 
     public function completeCheckout(Request $request, Sale $sale, CompleteSaleCheckoutAction $action): RedirectResponse
     {
-        $data = $request->validate(['payments' => ['nullable', 'array'], 'payments.*.payment_account_id' => ['required', 'integer', 'distinct'], 'payments.*.amount' => ['required', 'numeric', 'gt:0'], 'payments.*.external_reference' => ['nullable', 'string', 'max:255']]);
-        $action->execute($request->user(), $sale, $data['payments'] ?? []);
+        $data = $request->validate([
+            'payment_confirmed' => ['required', 'accepted'],
+            'payments' => ['required', 'array', 'min:1'],
+            'payments.*.payment_account_id' => ['required', 'integer', 'distinct'],
+            'payments.*.amount' => ['required', 'numeric', 'decimal:0,2', 'gt:0'],
+            'payments.*.external_reference' => ['nullable', 'string', 'max:255'],
+        ]);
+        $action->execute($request->user(), $sale, $data['payments']);
 
         return redirect()->route('owner.sales.show', $sale)->with('status', 'Sale confirmed and payment recorded. Create a goods release when the items are handed over.');
     }
@@ -114,7 +169,7 @@ class SalesController extends Controller
     {
         $action->execute($request->user(), $sale);
 
-        return back()->with('status', 'Sale confirmed. Stock remains on hold until goods release.');
+        return back()->with('status', 'Sale confirmed without payment. Stock remains on hold until goods release.');
     }
 
     public function cancelSale(Request $request, Sale $sale, CancelSaleAction $action): RedirectResponse
@@ -189,19 +244,19 @@ class SalesController extends Controller
         return back()->with('status', 'Goods released and inventory updated.');
     }
 
-    public function printSale(Request $request, Sale $sale, TenantContext $tenant): View
+    public function printSale(Request $request, Sale $sale, TenantContext $tenant): View|Response
     {
         abort_unless($sale->business_id === $tenant->businessId() && $request->user()->hasPermissionInBusiness(PermissionName::SalesView, $tenant->businessOrFail()), 403);
 
-        return view('owner.sales.print', [
+        return DocumentPdf::preview(view('owner.sales.print', [
             'document' => $sale->load('customer', 'items.product', 'items.productUnit.unit', 'branch.business'),
             'documentNumber' => $sale->sale_number,
             'documentDate' => $sale->sale_date,
             'kind' => 'Sale',
-        ]);
+        ]), $sale->sale_number);
     }
 
-    public function printQuotation(Request $request, Quotation $quotation, TenantContext $tenant): View
+    public function printQuotation(Request $request, Quotation $quotation, TenantContext $tenant): View|Response
     {
         abort_unless(
             $quotation->business_id === $tenant->businessId()
@@ -210,18 +265,21 @@ class SalesController extends Controller
             403,
         );
 
-        return view('owner.sales.print', [
+        return DocumentPdf::preview(view('owner.sales.print', [
             'document' => $quotation->load('customer', 'items.product', 'items.productUnit.unit', 'branch.business'),
             'documentNumber' => $quotation->quotation_number,
             'documentDate' => $quotation->quotation_date,
             'kind' => ucfirst($quotation->document_type),
-        ]);
+        ]), $quotation->quotation_number);
     }
 
     private function transactionData(Request $request, bool $quotation): array
     {
         $rules = ['customer_id' => ['nullable', 'integer'], 'walk_in_name' => ['required_without:customer_id', 'nullable', 'string', 'max:255'], 'walk_in_phone' => ['nullable', 'string', 'max:30'], 'items' => ['required', 'array', 'min:1'], 'items.*.product_unit_id' => ['required', 'integer'], 'items.*.price_level_id' => ['required', 'integer'], 'items.*.quantity' => ['required', 'numeric', 'gt:0'], 'items.*.applied_unit_price' => ['nullable', 'numeric', 'min:0'], 'items.*.discount_amount' => ['nullable', 'numeric', 'min:0'], 'items.*.override_reason' => ['nullable', 'string', 'max:2000']];
         if (! $quotation) {
+            $rules['walk_in_name'] = ['nullable', 'string', 'max:255'];
+            $rules['items.*.applied_unit_price'] = ['nullable', 'numeric', 'min:0', 'decimal:0,2'];
+            $rules['items.*.discount_amount'] = ['nullable', 'numeric', 'min:0', 'decimal:0,2'];
             $rules['due_date'] = ['nullable', 'date', 'after_or_equal:today'];
         }
         if ($quotation) {

@@ -7,6 +7,7 @@ use App\Enums\SaleStatus;
 use App\Models\AuditLog;
 use App\Models\Sale;
 use App\Models\User;
+use App\Notifications\StockActivityNotification;
 use App\Support\TenantContext;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -36,8 +37,9 @@ class CancelSaleAction
             }
 
             $locked->releases()->where('status', 'draft')->update(['status' => 'cancelled']);
+            $locked->stockCheck?->keeper?->notify(new StockActivityNotification($locked, 'cancelled'));
             $locked->update(['status' => SaleStatus::Cancelled, 'cancelled_by' => $actor->id, 'cancelled_at' => now(), 'cancellation_reason' => trim($reason)]);
-            if ($locked->customer && $locked->confirmed_at) {
+            if ($locked->customer && $locked->confirmed_at && bccomp((string) $locked->total_amount, '0', 2) > 0) {
                 $this->ledger->execute($actor, $locked->customer, 'sale_cancellation', '0', (string) $locked->total_amount, $locked->branch_id, $locked, $locked->sale_number.'-CANCEL', 'Cancelled sale: '.trim($reason));
             }
             AuditLog::query()->create(['user_id' => $actor->id, 'business_id' => $locked->business_id, 'branch_id' => $locked->branch_id, 'action' => 'sale.cancelled', 'subject_type' => Sale::class, 'subject_id' => $locked->id, 'new_values' => ['status' => SaleStatus::Cancelled->value], 'reason' => trim($reason)]);

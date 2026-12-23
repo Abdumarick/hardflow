@@ -100,10 +100,12 @@ class PaymentsDomainTest extends TestCase
         $account = PaymentAccount::query()->create(['business_id' => $business->id, 'branch_id' => $business->branches->first()->id, 'payment_method_id' => $method->id, 'name' => 'Walk-in Till']);
         $payment = app(RecordSalePaymentAction::class)->execute($owner, $sale, $account, '150');
 
-        $this->assertNull($payment->customer_id);
+        $this->assertNotNull($sale->customer_id);
+        $this->assertSame($sale->customer_id, $payment->customer_id);
         $this->assertDatabaseHas('sales', ['id' => $sale->id, 'payment_status' => 'paid']);
         $session = ['tenant.business_id' => $business->id, 'tenant.branch_id' => $business->branches->first()->id];
         $this->actingAs($owner)->withSession($session)->get(route('owner.payments.receipt', $payment))->assertOk()->assertSeeText('Payment complete')->assertSeeText('Walk-in Builder');
+        $this->get(route('owner.payments.receipt', [$payment, 'download' => 1]))->assertOk()->assertDownload();
 
         $business->update(['locale' => 'sw']);
         $this->actingAs($owner)->withSession($session)->get(route('owner.payments.receipt', $payment))->assertOk()->assertSeeText('Malipo yamekamilika')->assertSeeText('IMELIPWA');
@@ -148,9 +150,11 @@ class PaymentsDomainTest extends TestCase
             ->withSession(['tenant.business_id' => $business->id, 'tenant.branch_id' => $business->branches->first()->id])
             ->get(route('owner.payments.customers.statement', $customer))
             ->assertOk()
+            ->assertSeeText('Pakua PDF')
             ->assertSeeText('Taarifa ya mteja')
             ->assertSeeText('Salio linalodaiwa')
             ->assertSeeText('USD');
+        $this->get(route('owner.payments.customers.statement', [$customer, 'download' => 1]))->assertOk()->assertDownload();
     }
 
     public function test_warn_credit_policy_allows_an_over_limit_sale_and_keeps_the_debt_visible(): void

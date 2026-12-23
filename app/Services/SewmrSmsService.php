@@ -11,6 +11,13 @@ use Illuminate\Support\Facades\Log;
 
 class SewmrSmsService
 {
+    public function sendStockOrder(User $staff, string $number, string $branch, ?string $locale): bool
+    {
+        $message = __('stock.sms', ['number' => $number, 'branch' => $branch], $locale);
+
+        return $this->send($staff, $message, 'stock order');
+    }
+
     public function sendStaffCredentials(User $staff, Business $business, string $plainTextPassword): bool
     {
         $role = $staff->roles->firstWhere('pivot.business_id', $business->id)?->name ?? 'Staff';

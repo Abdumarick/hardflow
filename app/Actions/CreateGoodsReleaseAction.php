@@ -14,18 +14,23 @@ use Illuminate\Validation\ValidationException;
 
 class CreateGoodsReleaseAction
 {
-    public function execute(User $actor, Sale $sale, array $data): GoodsRelease
+    public function execute(User $actor, Sale $sale, array $data, bool $fromStock = false): GoodsRelease
     {
         $business = $sale->branch->business;
-        if (! $actor->hasPermissionInBusiness(PermissionName::SalesRelease, $business) || $sale->business_id !== app(TenantContext::class)->businessId() || $sale->branch_id !== app(TenantContext::class)->branchId()) {
+        if (! $actor->hasPermissionInBusiness($fromStock ? PermissionName::StockManage : PermissionName::SalesRelease, $business) || $sale->business_id !== app(TenantContext::class)->businessId() || $sale->branch_id !== app(TenantContext::class)->branchId()) {
             throw new AuthorizationException;
         }
         if ($sale->status !== SaleStatus::Confirmed || empty($data['items'])) {
             throw ValidationException::withMessages(['sale' => 'A confirmed sale and release items are required.']);
         }
 
-        return DB::transaction(function () use ($actor, $sale, $data) {
+        return DB::transaction(function () use ($actor, $sale, $data, $fromStock) {
             $locked = Sale::query()->lockForUpdate()->findOrFail($sale->id);
+            $check = $locked->stockCheck()->lockForUpdate()->first();
+            if ($locked->status !== SaleStatus::Confirmed || ($check?->assigned_to !== ($fromStock ? $actor->id : null))
+                || $locked->releases()->where('status','draft')->lockForUpdate()->first()) {
+                throw ValidationException::withMessages(['sale' => __('stock.busy')]);
+            }
             $release = GoodsRelease::query()->create([
                 'business_id' => $locked->business_id, 'branch_id' => $locked->branch_id, 'sale_id' => $locked->id,
                 'release_number' => $locked->sale_number.'-REL-'.str_pad((string) ($locked->releases()->count() + 1), 2, '0', STR_PAD_LEFT),

@@ -27,8 +27,10 @@ new class extends Component
             ['Projects', 'owner.projects.index', 'owner.projects.*', $can(\App\Enums\PermissionName::CustomersView), 'J'],
         ],
         __('ui.inventory') => [
+            [__('stock.title'), 'owner.stock.index', 'owner.stock.*', $branch && $can(\App\Enums\PermissionName::StockManage), 'K'],
             [__('ui.products'), 'owner.catalogue.index', 'owner.catalogue.*', $can(\App\Enums\PermissionName::ProductsView), 'P'],
             [__('ui.inventory'), 'owner.inventory.index', 'owner.inventory.*', $can(\App\Enums\PermissionName::InventoryView), 'I'],
+            [__('production.title'), 'owner.production.index', 'owner.production.*', $branch && $can(\App\Enums\PermissionName::InventoryView), 'P'],
         ],
         __('ui.procurement') => [
             [__('ui.purchases'), 'owner.purchases.index', 'owner.purchases.*', $can(\App\Enums\PermissionName::PurchasesView), 'P'],

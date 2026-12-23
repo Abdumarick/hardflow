@@ -20,9 +20,11 @@ use App\Models\Payment;
 use App\Models\PaymentAccount;
 use App\Models\PaymentMethod;
 use App\Models\Sale;
+use App\Support\DocumentPdf;
 use App\Support\TenantContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\View\View;
 
 class PaymentController extends Controller
@@ -108,11 +110,13 @@ class PaymentController extends Controller
         return redirect()->route('owner.payments.receipt', $payment)->with('status', 'Payment recorded.');
     }
 
-    public function receipt(Request $request, Payment $payment, TenantContext $tenant): View
+    public function receipt(Request $request, Payment $payment, TenantContext $tenant): View|Response
     {
         abort_unless($payment->business_id === $tenant->businessId() && $request->user()->hasPermissionInBusiness(PermissionName::PaymentsView, $tenant->businessOrFail()), 403);
 
-        return view('owner.payments.receipt', ['business' => $tenant->businessOrFail(), 'branch' => $tenant->branch(), 'payment' => $payment->load(['customer', 'account.method', 'allocations.sale'])]);
+        $view = view('owner.payments.receipt', ['business' => $tenant->businessOrFail(), 'branch' => $tenant->branch(), 'payment' => $payment->load(['customer', 'account.method', 'allocations.sale'])]);
+
+        return DocumentPdf::preview($view, $payment->payment_number);
     }
 
     public function requestTransfer(Request $request, RequestAccountTransferAction $action): RedirectResponse
@@ -147,10 +151,12 @@ class PaymentController extends Controller
         return back()->with('status', 'Cash session closed and reconciled.');
     }
 
-    public function statement(Request $request, Customer $customer, TenantContext $tenant): View
+    public function statement(Request $request, Customer $customer, TenantContext $tenant): View|Response
     {
         abort_unless($customer->business_id === $tenant->businessId() && $request->user()->hasPermissionInBusiness(PermissionName::PaymentsView, $tenant->businessOrFail()), 403);
 
-        return view('owner.payments.statement', ['business' => $tenant->businessOrFail(), 'customer' => $customer, 'entries' => $customer->ledgerEntries()->with('source')->oldest('occurred_at')->get()]);
+        $view = view('owner.payments.statement', ['business' => $tenant->businessOrFail(), 'customer' => $customer, 'entries' => $customer->ledgerEntries()->with('source')->oldest('occurred_at')->get()]);
+
+        return DocumentPdf::preview($view, 'statement-'.$customer->name);
     }
 }

@@ -8,12 +8,12 @@ use App\Enums\PermissionName;
 use App\Enums\SaleStatus;
 use App\Enums\StockStatus;
 use App\Models\AuditLog;
-use App\Models\BusinessSetting;
 use App\Models\NumberSequence;
 use App\Models\Quotation;
 use App\Models\Sale;
 use App\Models\StockBalance;
 use App\Models\User;
+use App\Support\SalePriceFloor;
 use App\Support\TenantContext;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -40,11 +40,11 @@ class ConvertQuotationToSaleAction
             $number = $sequence->prefix.str_pad((string) $sequence->next_number, $sequence->padding, '0', STR_PAD_LEFT);
             $sequence->increment('next_number');
             $sale = Sale::query()->create(['business_id' => $locked->business_id, 'branch_id' => $locked->branch_id, 'customer_id' => $locked->customer_id, 'quotation_id' => $locked->id, 'sale_number' => $number, 'status' => SaleStatus::Draft, 'payment_status' => PaymentStatus::Unpaid, 'fulfillment_status' => FulfillmentStatus::OnHold, 'walk_in_name' => $locked->walk_in_name, 'walk_in_phone' => $locked->walk_in_phone, 'sale_date' => now()->toDateString(), 'subtotal' => $locked->subtotal, 'discount_amount' => $locked->discount_amount, 'total_amount' => $locked->total_amount, 'created_by' => $actor->id]);
-            $allowBelowCost = (bool) (BusinessSetting::query()->where('business_id', $business->id)->where('key', 'allow_selling_below_cost')->first()?->value ?? false);
+            $enforceCost = SalePriceFloor::enforced($business);
             foreach ($locked->items as $item) {
                 $baseCost = (string) (StockBalance::query()->where('branch_id', $locked->branch_id)->where('product_id', $item->product_id)->where('stock_status', StockStatus::Available->value)->value('average_cost') ?? '0');
-                $unitCost = bcmul($baseCost, (string) $item->conversion_factor, 2);
-                if (! $allowBelowCost && bccomp((string) $item->applied_unit_price, $unitCost, 2) < 0) {
+                $unitCost = SalePriceFloor::perUnit($baseCost, (string) $item->conversion_factor);
+                if ($enforceCost && SalePriceFloor::belowMinimum((string) $item->applied_unit_price, (string) $item->quantity, (string) $item->line_total, $unitCost)) {
                     throw ValidationException::withMessages(['quotation' => 'A quoted price is now below current cost and cannot be converted.']);
                 }
                 $overridden = bccomp((string) $item->original_unit_price, (string) $item->applied_unit_price, 2) !== 0;

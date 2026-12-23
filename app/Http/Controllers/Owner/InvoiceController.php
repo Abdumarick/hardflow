@@ -6,8 +6,10 @@ use App\Enums\PermissionName;
 use App\Http\Controllers\Controller;
 use App\Models\PaymentAccount;
 use App\Models\Sale;
+use App\Support\DocumentPdf;
 use App\Support\TenantContext;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\View\View;
 
 class InvoiceController extends Controller
@@ -48,11 +50,11 @@ class InvoiceController extends Controller
         return view('owner.invoices.show', compact('business', 'branch', 'sale', 'accounts', 'template'));
     }
 
-    public function print(Request $request, Sale $sale, TenantContext $tenant): View
+    public function print(Request $request, Sale $sale, TenantContext $tenant): View|Response
     {
         [$business, $branch, $accounts, $template] = $this->invoiceData($request, $sale, $tenant);
 
-        return view('owner.invoices.print', compact('business', 'branch', 'sale', 'accounts', 'template'));
+        return DocumentPdf::preview(view('owner.invoices.print', compact('business', 'branch', 'sale', 'accounts', 'template')), 'invoice-'.$sale->sale_number);
     }
 
     private function invoiceData(Request $request, Sale $sale, TenantContext $tenant): array

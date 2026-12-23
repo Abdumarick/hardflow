@@ -5,9 +5,11 @@ namespace App\Models;
 use App\Enums\FulfillmentStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\SaleStatus;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Str;
 
@@ -43,6 +45,24 @@ class Sale extends Model
     public function items(): HasMany
     {
         return $this->hasMany(SaleItem::class);
+    }
+
+    public function stockCheck(): HasOne
+    {
+        return $this->hasOne(StockCheck::class);
+    }
+
+    public function scopeAwaitingKeeper(Builder $query): Builder
+    {
+        return $query->where('status', '!=', SaleStatus::Cancelled->value)
+            ->where('fulfillment_status', FulfillmentStatus::OnHold->value)
+            ->whereDoesntHave('stockCheck', fn ($check) => $check->whereNotNull('assigned_to'));
+    }
+
+    public function clearedForRelease(): bool
+    {
+        return $this->status === SaleStatus::Confirmed
+            && ($this->payment_status === PaymentStatus::Paid || bccomp($this->total_amount, '0', 2) === 0 || $this->stockCheck?->credit_by !== null);
     }
 
     public function releases(): HasMany

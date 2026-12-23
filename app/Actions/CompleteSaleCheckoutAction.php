@@ -26,6 +26,10 @@ class CompleteSaleCheckoutAction
             throw new AuthorizationException;
         }
 
+        if (empty($payments)) {
+            throw ValidationException::withMessages(['payments' => 'Enter a payment or confirm the sale without payment.']);
+        }
+
         return DB::transaction(function () use ($actor, $sale, $payments, $business): Sale {
             $locked = Sale::query()->with('branch.business')->lockForUpdate()->findOrFail($sale->id);
             if ($locked->status !== SaleStatus::Draft) {

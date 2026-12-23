@@ -9,10 +9,15 @@ use App\Http\Controllers\Owner\GovernanceController;
 use App\Http\Controllers\Owner\InventoryController;
 use App\Http\Controllers\Owner\InvoiceController;
 use App\Http\Controllers\Owner\PaymentController;
+use App\Http\Controllers\Owner\ProductionBatchController;
+use App\Http\Controllers\Owner\ProductionController;
+use App\Http\Controllers\Owner\ProductResetController;
 use App\Http\Controllers\Owner\PurchaseController;
 use App\Http\Controllers\Owner\ReportController;
 use App\Http\Controllers\Owner\RoleController;
+use App\Http\Controllers\Owner\SalePrintController;
 use App\Http\Controllers\Owner\SalesController;
+use App\Http\Controllers\Owner\StockController;
 use App\Http\Controllers\Owner\SettingsController;
 use App\Http\Controllers\Owner\StaffController;
 use App\Http\Controllers\SuperAdmin\AuditLogController as SuperAdminAuditLogController;
@@ -66,6 +71,7 @@ Route::middleware(['auth', 'verified', 'active'])->group(function () {
 
         Route::get('catalogue', [CatalogueController::class, 'index'])->name('catalogue.index');
         Route::post('catalogue/import', [CatalogueController::class, 'import'])->name('catalogue.import');
+        Route::post('catalogue/import/recheck', [CatalogueController::class, 'recheckImport'])->name('catalogue.import.recheck');
         Route::post('catalogue/import/units', [CatalogueController::class, 'storeImportUnit'])->name('catalogue.import.units.store');
         Route::post('catalogue/import/continue', [CatalogueController::class, 'continueImportWithMissingUnits'])->name('catalogue.import.continue');
         Route::post('catalogue/import/approve', [CatalogueController::class, 'approveImport'])->name('catalogue.import.approve');
@@ -87,6 +93,12 @@ Route::middleware(['auth', 'verified', 'active'])->group(function () {
         Route::post('catalogue/products/{product}/prices', [CatalogueController::class, 'storePrice'])->name('catalogue.prices.store');
         Route::put('catalogue/products/{product}/minimum-stock', [CatalogueController::class, 'storeMinimumStock'])->name('catalogue.minimum-stock.store');
         Route::get('inventory', [InventoryController::class, 'index'])->name('inventory.index');
+        Route::get('production', [ProductionController::class, 'index'])->name('production.index');
+        Route::post('production/sites', [ProductionController::class, 'saveSite'])->name('production.sites.store');
+        Route::put('production/sites/{site}', [ProductionController::class, 'saveSite'])->name('production.sites.update');
+        Route::post('production/movements', [ProductionController::class, 'move'])->name('production.movements.store');
+        Route::post('production/batches', [ProductionBatchController::class, 'store'])->name('production.batches.store');
+        Route::post('production/batches/{batch}/inspect', [ProductionBatchController::class, 'inspect'])->name('production.batches.inspect');
         Route::post('inventory/opening-stock', [InventoryController::class, 'opening'])->name('inventory.opening.store');
         Route::post('inventory/adjustments', [InventoryController::class, 'requestAdjustment'])->name('inventory.adjustments.store');
         Route::put('inventory/adjustments/{adjustment}/decision', [InventoryController::class, 'decide'])->name('inventory.adjustments.decide');
@@ -102,6 +114,21 @@ Route::middleware(['auth', 'verified', 'active'])->group(function () {
         Route::put('purchases/returns/{return}/decision', [PurchaseController::class, 'decideReturn'])->name('purchases.returns.decision');
         Route::post('purchases/suppliers/{supplier}/payments', [PurchaseController::class, 'recordPayment'])->name('purchases.suppliers.payments.store');
         Route::get('sales', [SalesController::class, 'index'])->name('sales.index');
+        Route::prefix('stock')->name('stock.')->group(function () {
+            Route::get('/', [StockController::class, 'index'])->name('index');
+            Route::get('orders', [StockController::class, 'index'])->name('orders');
+            Route::get('inventory', [StockController::class, 'index'])->name('inventory');
+            Route::match(['get','post'],'alerts',[StockController::class,'alerts'])->name('alerts');
+            Route::get('orders/{sale}', [StockController::class, 'show'])->name('show');
+            Route::get('orders/{sale}/progress', [StockController::class, 'progress'])->name('progress');
+            Route::post('orders/{sale}/{operation}', [StockController::class, 'update'])
+                ->whereIn('operation', ['claim','handoff','save','release','credit','revoke','void-draft'])->name('update');
+        });
+        Route::post('sales/cart/order-preview', [SalePrintController::class, 'cart'])->name('sales.cart-preview');
+        Route::get('sales/{sale}/documents', [SalePrintController::class, 'show'])->name('sales.documents');
+        Route::post('sales/{sale}/documents/download', [SalePrintController::class, 'show'])->name('sales.documents.download');
+        Route::post('sales/{sale}/collection-prints', [SalePrintController::class, 'recordPrint'])->name('sales.collection-prints');
+        Route::post('sales/products/{product}/initial-price', [SalesController::class, 'initialPrice'])->name('sales.initial-price');
         Route::get('invoices', [InvoiceController::class, 'index'])->name('invoices.index');
         Route::get('invoices/{sale}', [InvoiceController::class, 'show'])->name('invoices.show');
         Route::get('invoices/{sale}/print', [InvoiceController::class, 'print'])->name('invoices.print');
@@ -147,6 +174,9 @@ Route::middleware(['auth', 'verified', 'active'])->group(function () {
         Route::get('reports/pdf', [ReportController::class, 'pdf'])->name('reports.pdf');
         Route::get('reports/spreadsheet', [ReportController::class, 'spreadsheet'])->name('reports.spreadsheet');
         Route::get('settings', [SettingsController::class, 'index'])->name('settings.index');
+        Route::post('settings/danger-zone/products/preview', [ProductResetController::class, 'preview'])->name('settings.products.preview');
+        Route::get('settings/danger-zone/products/review', [ProductResetController::class, 'show'])->name('settings.products.review');
+        Route::delete('settings/danger-zone/products', [ProductResetController::class, 'destroy'])->middleware('throttle:5,1')->name('settings.products.reset');
         Route::put('settings/business', [SettingsController::class, 'updateBusiness'])->name('settings.business.update');
         Route::put('settings/branches/{branch}', [SettingsController::class, 'updateBranch'])->name('settings.branches.update');
         Route::put('expenses/approvals/{approval}/decision', [ExpenseController::class, 'decide'])->name('expenses.approvals.decision');
@@ -164,6 +194,7 @@ Route::middleware(['auth', 'verified', 'active'])->group(function () {
         Route::put('payments/cash-sessions/{session}/close', [PaymentController::class, 'closeCashSession'])->name('payments.cash-sessions.close');
         Route::get('payments/customers/{customer}/statement', [PaymentController::class, 'statement'])->name('payments.customers.statement');
         Route::post('sales/customers', [SalesController::class, 'storeCustomer'])->name('sales.customers.store');
+        Route::post('sales/customers/select', [SalesController::class, 'selectCustomer'])->name('sales.customers.select');
         Route::post('sales', [SalesController::class, 'storeSale'])->name('sales.store');
         Route::get('sales/{sale}', [SalesController::class, 'show'])->name('sales.show');
         Route::post('sales/{sale}/checkout', [SalesController::class, 'completeCheckout'])->name('sales.checkout');

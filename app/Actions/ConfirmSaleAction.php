@@ -11,6 +11,7 @@ use App\Models\BusinessSetting;
 use App\Models\Sale;
 use App\Models\User;
 use App\Support\TenantContext;
+use App\Support\StockAvailability;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -45,8 +46,9 @@ class ConfirmSaleAction
                     }
                 }
             }
+            StockAvailability::assertCanConfirm($locked);
             $locked->update(['status' => SaleStatus::Confirmed, 'confirmed_by' => $actor->id, 'confirmed_at' => now()]);
-            if ($locked->customer) {
+            if ($locked->customer && bccomp((string) $locked->total_amount, '0', 2) > 0) {
                 $this->ledger->execute($actor, $locked->customer, 'sale', (string) $locked->total_amount, '0', $locked->branch_id, $locked, $locked->sale_number, 'Confirmed sale');
             }
             AuditLog::query()->create(['user_id' => $actor->id, 'business_id' => $locked->business_id, 'branch_id' => $locked->branch_id, 'action' => 'sale.confirmed', 'subject_type' => Sale::class, 'subject_id' => $locked->id]);

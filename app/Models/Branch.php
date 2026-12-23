@@ -44,6 +44,11 @@ class Branch extends Model
         return $this->belongsTo(Business::class);
     }
 
+    public function productionSites(): HasMany
+    {
+        return $this->hasMany(ProductionSite::class);
+    }
+
     public function users(): BelongsToMany
     {
         return $this->belongsToMany(User::class, 'branch_users')

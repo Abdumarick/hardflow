@@ -19,17 +19,22 @@
         .card small { color: #64748b; text-transform: uppercase; }
         .card strong { display: block; margin-top: 7px; font-size: 15px; }
         table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 9px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+        th, td { padding: 5px; border-bottom: 1px solid #e2e8f0; text-align: left; }
         th { background: #eff6ff; color: #1e40af; font-size: 10px; text-transform: uppercase; }
         td:last-child, th:last-child { text-align: right; }
         footer { margin-top: 28px; padding-top: 10px; border-top: 1px solid #cbd5e1; color: #64748b; }
         .actions { margin: 0 auto 16px; max-width: 210mm; padding: 10px; background: #eff6ff; text-align: center; }
-        button { border: 0; border-radius: 7px; background: #1d4ed8; color: white; padding: 9px 18px; font-weight: bold; cursor: pointer; }
+        .actions > * { border: 0; border-radius: 7px; background: #1d4ed8; color: white; padding: 9px 12px; font: bold 13px Arial; cursor: pointer; text-decoration: none; }
         @media print { .actions { display: none; } }
     </style>
 </head>
 <body>
-    @unless($pdf ?? false)<div class="actions"><button onclick="window.print()">{{ __('reports.print_save_pdf') }}</button></div>@endunless
+    @unless($pdf ?? false)
+        <div class="actions">
+            <button onclick="window.print()">{{ __('reports.print_save_pdf') }}</button>
+            <a href="{{ route('owner.reports.pdf', request()->query()) }}">{{ __('printing.download') }}</a>
+        </div>
+    @endunless
     <header>
         <div><h1>{{ $business->name }}</h1><p class="platform">HardFlow</p><h2>{{ $report['title'] }}</h2><p>{{ $branch->name }}</p></div>
         <div class="meta"><strong>{{ $from->format('d M Y') }} – {{ $to->format('d M Y') }}</strong><p>{{ __('reports.generated') }} {{ now()->format('d M Y, H:i') }}</p><p>{{ __('reports.currency') }}: {{ $business->currency }}</p></div>

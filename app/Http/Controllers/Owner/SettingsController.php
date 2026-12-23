@@ -10,6 +10,7 @@ use App\Models\PaymentMethod;
 use App\Support\TenantContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -18,6 +19,16 @@ class SettingsController extends Controller
     public function index(Request $request, TenantContext $tenant): View
     {
         $business = $tenant->businessOrFail();
+        if ($request->query('tab') === 'danger') {
+            Gate::authorize('resetProducts', $business);
+            $request->session()->forget('product_reset');
+
+            return view('owner.settings.index', [
+                'business' => $business, 'tab' => 'danger',
+                'products' => $business->products()->orderBy('name')->orderBy('sku')
+                    ->get(['public_id', 'name', 'sku', 'barcode', 'is_active']),
+            ]);
+        }
         abort_unless($request->user()->hasPermissionInBusiness(PermissionName::SettingsView, $business), 403);
 
         return view('owner.settings.index', [

@@ -5,6 +5,12 @@
 /public/storage
 /storage/*.key
 /storage/pail
+/storage/app/private/product-resets/
+/storage/
+/.codex/
+/.frontend-review/
+/.mcp.json
+/opencode.json
 /vendor
 .env
 .env.backup

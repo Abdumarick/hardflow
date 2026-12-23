@@ -487,3 +487,27 @@ For each entry, record what happened, its cause, the correction, and a preventio
 - Mistake: A sale could be saved with only temporary walk-in fields, leaving no linked customer record for later history or follow-up.
 - Correction: Every sale now requires a selected customer or a buyer name; unregistered buyers are automatically created or matched in the customer directory and linked to the sale.
 - Prevention: Sales workflows must preserve a durable customer identity for every transaction, even when the buyer has not been registered beforehand.
+
+# 51. Matching a reused barcode could update an unrelated product
+
+- The import preview reported unit differences without identifying the product that owned the barcode. Matching units allowed unrelated items to appear as routine updates.
+- Both review and approval now check identifiers and product identity before accepting the unit. Review shows both records and supports correcting identifiers, skipping a row or preparing a new product without taking the saved barcode.
+- Test barcode collisions with both matching and different units. Recheck the approved targets in the write transaction and roll back if they have changed.
+
+# 52. Create Sale stayed disabled when every item was in stock
+
+- The POS passed a numeric shortage count to the disabled attribute. Alpine treated zero as a present boolean attribute, so the button stayed disabled even without a stock warning.
+- The shared sale and quotation button now compares the cart and shortage counts explicitly. An in-stock cart returns false and enables the button.
+- Use boolean expressions for disabled bindings and test empty, in-stock and overstocked cart quantities.
+
+# 53. POS customer selection and payment confirmation
+
+- A typed customer name used to stay on one sale. Sales now save the buyer and link the customer record. With no name or phone, the business uses a shared Walk-in Customer.
+- Checkout could report a recorded payment when no amount was entered. Paid checkout now requires explicit confirmation and a positive amount. Confirming without payment keeps the sale unpaid.
+- Check that a failed sale rolls back customer creation, an overpayment rolls back ledger entries, and a repeated confirmation cannot record a second payment.
+
+# 54. Below-cost sales had no clear correction in the cart
+
+- The old warning appeared after submission and omitted the product. A manually edited price could also require an override reason while the reason field was hidden.
+- Show affected lines in the cart, let authorized users correct the sale price, and preserve their items after validation errors. Leave catalogue prices unchanged.
+- Check the selected unit and the total after discounts against the branch cost. Only show the minimum amount to users with profit access.

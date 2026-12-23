@@ -2,12 +2,22 @@
 
 namespace App\Policies;
 
+use App\Enums\DefaultRole;
 use App\Enums\PermissionName;
 use App\Models\Business;
 use App\Models\User;
 
 class BusinessPolicy
 {
+    public function resetProducts(User $user, Business $business): bool
+    {
+        return $business->is_active && $user->hasActiveMembership($business)
+            && $user->roles()->wherePivot('business_id', $business->id)
+                ->where('roles.business_id', $business->id)
+                ->where('roles.is_active', true)->where('roles.is_system', true)
+                ->where('roles.slug', DefaultRole::Owner->value)->exists();
+    }
+
     public function viewAny(User $user): bool
     {
         return $user->is_active && $user->is_super_admin;

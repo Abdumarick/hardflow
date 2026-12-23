@@ -34,6 +34,10 @@ class CreateProductAction
             }
         }
 
+        if (($data['is_manufactured'] ?? false) && ! ($data['is_stock_tracked'] ?? true)) {
+            throw ValidationException::withMessages(['is_stock_tracked' => __('production.tracking')]);
+        }
+
         return DB::transaction(function () use ($actor, $business, $data): Product {
             $sku = trim((string) ($data['sku'] ?? ''));
             if ($sku === '') {
@@ -55,6 +59,7 @@ class CreateProductAction
                 'business_id' => $business->id, 'category_id' => $data['category_id'] ?? null, 'brand_id' => $data['brand_id'] ?? null,
                 'sku' => $sku, 'barcode' => $barcode, 'name' => trim($data['name']), 'description' => $data['description'] ?? null,
                 'is_stock_tracked' => $data['is_stock_tracked'] ?? true, 'tracks_expiry' => $data['tracks_expiry'] ?? false,
+                'is_manufactured' => $data['is_manufactured'] ?? false,
             ]);
             ProductUnit::query()->create(['business_id' => $business->id, 'product_id' => $product->id, 'unit_id' => $data['unit_id'], 'conversion_factor' => 1, 'is_base' => true]);
             AuditLog::query()->create(['user_id' => $actor->id, 'business_id' => $business->id, 'action' => 'product.created', 'subject_type' => Product::class, 'subject_id' => $product->id, 'new_values' => ['name' => $product->name, 'sku' => $sku, 'base_unit_id' => $data['unit_id']], 'ip_address' => request()?->ip(), 'user_agent' => request()?->userAgent()]);

@@ -66,7 +66,7 @@ class ReportController extends Controller
         $filename = $this->filename($section, $from, $to, 'pdf');
         $pdf = true;
 
-        return Pdf::loadView('owner.reports.print', compact('business', 'branch', 'section', 'from', 'to', 'report'))
+        return Pdf::loadView('owner.reports.print', compact('business', 'branch', 'section', 'from', 'to', 'report', 'pdf'))
             ->setPaper('a4')
             ->download($filename);
     }

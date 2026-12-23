@@ -12,6 +12,7 @@ use App\Actions\CreateGoodsReleaseAction;
 use App\Actions\CreateProductAction;
 use App\Actions\CreateSaleAction;
 use App\Actions\DecideSaleReturnAction;
+use App\Actions\ManageStockOrder;
 use App\Actions\RecordOpeningStockAction;
 use App\Actions\RequestSaleReturnAction;
 use App\Models\SaleReturn;
@@ -37,6 +38,7 @@ class SalesCancellationAndReturnTest extends TestCase
 
         $releasedSale = $this->sale($business, $owner, $unit->id, $level->id, '2');
         app(ConfirmSaleAction::class)->execute($owner, $releasedSale);
+        app(ManageStockOrder::class)->execute($owner, $releasedSale, 'credit', 0);
         $release = app(CreateGoodsReleaseAction::class)->execute($owner, $releasedSale->refresh(), ['items' => [['sale_item_id' => $releasedSale->items()->first()->id, 'quantity' => '1']]]);
         app(ConfirmGoodsReleaseAction::class)->execute($owner, $release);
 
@@ -50,6 +52,7 @@ class SalesCancellationAndReturnTest extends TestCase
         $customer = app(CreateCustomerAction::class)->execute($owner, $business, ['name' => 'Return Customer', 'is_credit_customer' => true, 'credit_limit' => '1000']);
         $sale = app(CreateSaleAction::class)->execute($owner, $business, ['branch_id' => $business->branches->first()->id, 'customer_id' => $customer->id, 'sale_date' => now()->toDateString(), 'items' => [['product_unit_id' => $unit->id, 'price_level_id' => $level->id, 'quantity' => '3', 'applied_unit_price' => '150']]]);
         app(ConfirmSaleAction::class)->execute($owner, $sale);
+        app(ManageStockOrder::class)->execute($owner, $sale, 'credit', 0);
         $release = app(CreateGoodsReleaseAction::class)->execute($owner, $sale->refresh(), ['items' => [['sale_item_id' => $sale->items()->first()->id, 'quantity' => '2']]]);
         app(ConfirmGoodsReleaseAction::class)->execute($owner, $release);
 

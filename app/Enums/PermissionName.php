@@ -26,6 +26,8 @@ enum PermissionName: string
     case ProductsUpdate = 'products.update';
     case ProductsChangePrice = 'products.change_price';
     case InventoryView = 'inventory.view';
+    case StockManage = 'stock.manage';
+    case StockAuthorizeCredit = 'stock.authorize_credit';
     case InventoryReceive = 'inventory.receive';
     case InventoryOpening = 'inventory.opening';
     case InventoryAdjustRequest = 'inventory.adjust.request';

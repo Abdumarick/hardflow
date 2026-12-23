@@ -22,6 +22,7 @@ use App\Models\ProductBranchSetting;
 use App\Models\ProductUnit;
 use App\Models\StockBalance;
 use App\Models\Unit;
+use App\Support\ProductDeletionStatus;
 use App\Support\TenantContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -37,10 +38,16 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CatalogueController extends Controller
 {
-    public function index(Request $request, TenantContext $tenant): View
+    public function index(Request $request, TenantContext $tenant, ProductDeletionStatus $deletion): View
     {
         Gate::authorize('viewAny', Product::class);
         $business = $tenant->businessOrFail();
+
+        $pending = $request->session()->get('product_import_preview');
+        if (($pending['business_id'] ?? null) === $business->id && $this->predatesReset($pending)) {
+            $this->discardPendingImport($request);
+            $request->session()->now('status', 'The catalogue was reset. Upload the CSV again to review it against the current products.');
+        }
 
         $branch = $tenant->branch();
         $query = Product::query()->where('business_id', $business->id)
@@ -77,10 +84,16 @@ class CatalogueController extends Controller
             $query->whereIn('id', $matchingIds);
         }
 
+        $perPage = $request->integer('per_page');
+        $products = $query->paginate(in_array($perPage, [10, 15, 25, 50, 100], true) ? $perPage : 15)->withQueryString();
+
         return view('owner.catalogue.index', [
             'business' => $business,
             'branch' => $branch,
-            'products' => $query->paginate($request->integer('per_page') && in_array($request->integer('per_page'), [10, 15, 25, 50, 100], true) ? $request->integer('per_page') : 15)->withQueryString(),
+            'products' => $products,
+            'deletionStatuses' => $deletion->forProducts($business, $products->getCollection()->pluck('id')),
+            'canResetProducts' => $request->user()->can('resetProducts', $business),
+            'canUpdateProducts' => $request->user()->hasPermissionInBusiness(PermissionName::ProductsUpdate, $business),
             'productMetrics' => compact('totalProducts', 'activeProducts', 'lowStockProducts', 'stockValue'),
             'categories' => Category::query()->where('business_id', $business->id)->with('parent')->orderBy('name')->get(),
             'brands' => Brand::query()->where('business_id', $business->id)->orderBy('name')->get(),
@@ -95,10 +108,12 @@ class CatalogueController extends Controller
         Gate::authorize('create', Product::class);
         $file = $request->validate(['file' => ['required', 'file', 'mimes:csv,txt', 'max:5120']])['file'];
         $business = $tenant->businessOrFail();
+        $resetId = $this->latestReset($business->id);
         $analysis = $action->execute($request->user(), $business, $file, $tenant->branchId());
         $this->discardPendingImport($request);
         $path = $file->storeAs('product-imports', Str::uuid().'.csv');
         $request->session()->put('product_import_preview', $analysis + [
+            'reset_id' => $resetId,
             'token' => (string) Str::uuid(),
             'path' => $path,
             'filename' => $file->getClientOriginalName(),
@@ -110,20 +125,61 @@ class CatalogueController extends Controller
         return back()->with('status', 'CSV analysed. Review the summary before approving the import.');
     }
 
+    public function recheckImport(Request $request, TenantContext $tenant, AnalyseProductCsvAction $action): RedirectResponse
+    {
+        Gate::authorize('create', Product::class);
+        $preview = $this->pendingImportOrFail($request, $tenant);
+        $data = $request->validate([
+            'reset_choices' => ['sometimes', 'boolean'],
+            'choices' => ['sometimes', 'array', 'max:100'],
+            'choices.*' => ['array:action,sku,barcode'],
+            'choices.*.action' => ['required', Rule::in(['keep', 'create', 'correct', 'skip'])],
+            'choices.*.sku' => ['nullable', 'string', 'max:255'],
+            'choices.*.barcode' => ['nullable', 'string', 'max:255'],
+        ]);
+        $decisions = $preview['decisions'] ?? [];
+        $errors = collect($preview['errors'])->keyBy('row');
+        foreach ($data['choices'] ?? [] as $line => $choice) {
+            $error = $errors->get($line);
+            $comparison = $error['comparison'] ?? null;
+            if (! $error || ($choice['action'] === 'create' && ! ($comparison['can_create'] ?? false))
+                || ($choice['action'] === 'correct' && ! $comparison)) {
+                throw ValidationException::withMessages(['file' => 'Choose a valid action for a row in this review.']);
+            }
+            if ($choice['action'] === 'keep') {
+                continue;
+            }
+            $decisions[$line] = ['action' => $choice['action']];
+            if ($choice['action'] === 'create') {
+                $decisions[$line]['sku'] = $comparison['csv']['sku'];
+            } elseif ($choice['action'] === 'correct') {
+                if (blank($choice['sku'] ?? null) && blank($choice['barcode'] ?? null)) {
+                    throw ValidationException::withMessages(['file' => "Row {$line} needs a corrected SKU or barcode."]);
+                }
+                $decisions[$line]['sku'] = trim($choice['sku'] ?? '');
+                $decisions[$line]['barcode'] = trim($choice['barcode'] ?? '');
+            }
+        }
+        $preview['decisions'] = $request->boolean('reset_choices') ? [] : $decisions;
+        $this->refreshPendingImport($request, $tenant, $action, $preview);
+
+        return back()->with('status', 'CSV rechecked. Review the results before approving.');
+    }
+
     public function approveImport(Request $request, TenantContext $tenant, ImportProductsFromCsvAction $action): RedirectResponse
     {
         Gate::authorize('create', Product::class);
         $preview = $this->pendingImportOrFail($request, $tenant);
-        if ((int) $preview['blocked'] > 0) {
-            throw ValidationException::withMessages(['file' => 'Correct the blocked CSV rows and upload the file again before approval.']);
+        if ($preview['blocked'] > 0 || ($preview['skipped'] ?? 0) >= $preview['total'] || ! isset($preview['match_digest'])) {
+            throw ValidationException::withMessages(['file' => 'Recheck the CSV and resolve blocked rows before approval. At least one row must remain.']);
         }
         $path = Storage::path($preview['path']);
         abort_unless(is_file($path), 410, 'The pending import file has expired. Upload it again.');
         $file = new UploadedFile($path, $preview['filename'], 'text/csv', null, true);
-        $summary = $action->execute($request->user(), $tenant->businessOrFail(), $file);
+        $summary = $action->execute($request->user(), $tenant->businessOrFail(), $file, $preview);
         $this->discardPendingImport($request);
 
-        return back()->with('status', "CSV approved: {$summary['created']} created, {$summary['updated']} updated, {$summary['unchanged']} already current".($summary['adjustments'] ? ", {$summary['adjustments']} quantity adjustments sent for approval." : '.'));
+        return back()->with('status', "CSV approved: {$summary['created']} created, {$summary['updated']} updated, {$summary['unchanged']} already current, {$preview['skipped']} skipped".($summary['adjustments'] ? ", {$summary['adjustments']} quantity adjustments sent for approval." : '.'));
     }
 
     public function rejectImport(Request $request, TenantContext $tenant): RedirectResponse
@@ -164,14 +220,14 @@ class CatalogueController extends Controller
         $this->refreshPendingImport($request, $tenant, $analysisAction, $preview);
         $preview = $request->session()->get('product_import_preview');
 
-        if ((int) ($preview['blocked'] ?? 0) > 0) {
-            return back()->with('status', "{$registered} missing unit(s) were registered. Review the remaining rows requiring correction.");
+        if ($preview['blocked'] > 0 || $preview['decisions'] !== [] || $preview['updates'] > 0) {
+            return back()->with('status', "{$registered} missing unit(s) were registered. Review the checked rows before approval.");
         }
 
         $path = Storage::path($preview['path']);
         abort_unless(is_file($path), 410, 'The pending import file has expired. Upload it again.');
         $file = new UploadedFile($path, $preview['filename'], 'text/csv', null, true);
-        $summary = $importAction->execute($request->user(), $business, $file);
+        $summary = $importAction->execute($request->user(), $business, $file, $preview);
         $this->discardPendingImport($request);
 
         return back()->with('status', "CSV continued: {$registered} missing unit(s) registered; {$summary['created']} created, {$summary['updated']} updated, {$summary['unchanged']} already current.");
@@ -230,7 +286,22 @@ class CatalogueController extends Controller
             && (int) ($preview['branch_id'] ?? 0) === (int) $tenant->branchId()
             && (int) ($preview['user_id'] ?? 0) === $request->user()->id, 403);
 
+        if ($this->predatesReset($preview)) {
+            $this->discardPendingImport($request);
+            throw ValidationException::withMessages(['file' => 'The catalogue was reset. Upload the CSV again before approval.']);
+        }
+
         return $preview;
+    }
+
+    private function predatesReset(array $preview): bool
+    {
+        return ($preview['reset_id'] ?? null) !== $this->latestReset($preview['business_id']);
+    }
+
+    private function latestReset(int $businessId): ?int
+    {
+        return AuditLog::query()->where('business_id', $businessId)->whereIn('action', ['products.reset', 'products.restored'])->max('id');
     }
 
     private function discardPendingImport(Request $request): void
@@ -247,9 +318,8 @@ class CatalogueController extends Controller
         $path = Storage::path($preview['path']);
         abort_unless(is_file($path), 410, 'The pending import file has expired. Upload it again.');
         $file = new UploadedFile($path, $preview['filename'], 'text/csv', null, true);
-        $analysis = $action->execute($request->user(), $tenant->businessOrFail(), $file, $tenant->branchId());
-
-        $request->session()->put('product_import_preview', array_merge($preview, $analysis));
+        $analysis = $action->execute($request->user(), $tenant->businessOrFail(), $file, $tenant->branchId(), $preview['decisions'] ?? []);
+        $request->session()->put('product_import_preview', array_merge($preview, $analysis, ['token' => (string) Str::uuid()]));
     }
 
     /** @param list<string> $missingUnits */
@@ -340,7 +410,13 @@ class CatalogueController extends Controller
         ]);
         $data['is_stock_tracked'] = $request->boolean('is_stock_tracked');
         $data['tracks_expiry'] = $request->boolean('tracks_expiry');
+        $data['is_manufactured'] = $request->boolean('is_manufactured');
         $action->execute($request->user(), $tenant->businessOrFail(), $data);
+
+        if ($data['is_manufactured'] && $request->boolean('return_to_production') && $tenant->branch()
+            && $request->user()->hasPermissionInBusiness(PermissionName::InventoryView, $tenant->businessOrFail())) {
+            return to_route('owner.production.index')->with('status', 'Product created.');
+        }
 
         return back()->with('status', 'Product created.');
     }
@@ -354,6 +430,9 @@ class CatalogueController extends Controller
         ]);
         $data['is_stock_tracked'] = $request->boolean('is_stock_tracked');
         $data['tracks_expiry'] = $request->boolean('tracks_expiry');
+        if ($request->has('is_manufactured')) {
+            $data['is_manufactured'] = $request->boolean('is_manufactured');
+        }
         $action->execute($request->user(), $product, $data);
 
         return back()->with('status', 'Product updated.');

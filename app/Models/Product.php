@@ -13,7 +13,7 @@ class Product extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['business_id', 'category_id', 'brand_id', 'sku', 'barcode', 'name', 'description', 'image_path', 'is_stock_tracked', 'tracks_expiry', 'is_active'];
+    protected $fillable = ['business_id', 'category_id', 'brand_id', 'sku', 'barcode', 'name', 'description', 'image_path', 'is_stock_tracked', 'tracks_expiry', 'is_active', 'is_manufactured'];
 
     protected static function booted(): void
     {
@@ -22,7 +22,7 @@ class Product extends Model
 
     protected function casts(): array
     {
-        return ['is_stock_tracked' => 'boolean', 'tracks_expiry' => 'boolean', 'is_active' => 'boolean'];
+        return ['is_stock_tracked' => 'boolean', 'tracks_expiry' => 'boolean', 'is_active' => 'boolean', 'is_manufactured' => 'boolean'];
     }
 
     public function getRouteKeyName(): string
@@ -53,6 +53,17 @@ class Product extends Model
     public function branchSettings(): HasMany
     {
         return $this->hasMany(ProductBranchSetting::class);
+    }
+
+    public function productionStocks(): HasMany
+    {
+        return $this->hasMany(ProductionStock::class);
+    }
+
+    public function hasSiteInventory(): bool
+    {
+        return $this->productionStocks()->where('quantity', '>', 0)->exists()
+            || ProductionBatch::where('product_id', $this->id)->pending()->exists();
     }
 
     public function stockBalances(): HasMany

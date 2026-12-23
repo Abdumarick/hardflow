@@ -10,6 +10,9 @@
     @php
         $field = 'mt-1 block w-full rounded-xl border-slate-300 text-sm shadow-sm focus:border-blue-500 focus:ring-blue-500';
         $tabs = ['company' => __('settings.company'), 'operations' => __('settings.operations'), 'invoices' => 'Invoices', 'branches' => __('settings.branches')];
+        if (auth()->user()->can('resetProducts', $business)) {
+            $tabs['danger'] = 'Danger Zone';
+        }
     @endphp
 
     <div class="space-y-5 py-6">
@@ -19,11 +22,19 @@
 
         <nav class="flex gap-1 overflow-x-auto rounded-2xl border bg-white p-2 shadow-sm">
             @foreach($tabs as $value => $label)
-                <a href="{{ route('owner.settings.index', ['tab' => $value]) }}" @class(['whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-bold', 'bg-blue-700 text-white' => $tab === $value, 'text-slate-500 hover:bg-slate-100' => $tab !== $value])>{{ $label }}</a>
+                <a href="{{ route('owner.settings.index', ['tab' => $value]) }}" @class([
+                    'whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-bold',
+                    'bg-blue-700 text-white' => $tab === $value && $value !== 'danger',
+                    'text-slate-500 hover:bg-slate-100' => $tab !== $value && $value !== 'danger',
+                    'bg-rose-700 text-white' => $tab === $value && $value === 'danger',
+                    'text-rose-700 hover:bg-rose-50' => $tab !== $value && $value === 'danger',
+                ])>{{ $label }}</a>
             @endforeach
         </nav>
 
-        @if($tab === 'company')
+        @if($tab === 'danger')
+            @include('owner.settings.product-reset')
+        @elseif($tab === 'company')
             <form method="POST" action="{{ route('owner.settings.business.update') }}" class="space-y-5">
                 @csrf @method('PUT')
                 <section class="rounded-2xl border bg-white p-5 shadow-sm">
