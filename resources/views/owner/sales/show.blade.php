@@ -12,7 +12,7 @@
             <div id="keeper-progress" data-url="{{ route('owner.stock.progress', $sale) }}" aria-live="polite">
                 @include('owner.stock.progress')
             </div>
-            <script defer src="{{ asset('stock.js') }}"></script>
+            <script data-cfasync="false" defer src="{{ \App\Http\Controllers\DocumentAssetController::url('stock') }}"></script>
         @endif
         @if(session('status'))<div class="rounded-xl bg-emerald-50 p-3 text-sm font-semibold text-emerald-700">{{ session('status') }}</div>@endif
         @if($errors->any())<div class="rounded-xl bg-rose-50 p-3 text-sm font-semibold text-rose-700">{{ $errors->first() }}</div>@endif

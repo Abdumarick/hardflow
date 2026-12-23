@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\DocumentAssetController;
 use App\Http\Middleware\AddSecurityHeaders;
 use App\Http\Middleware\ApplySelectedBusinessLocale;
 use App\Http\Middleware\ApplyTenantLocale;
@@ -10,6 +11,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -17,6 +19,9 @@ return Application::configure(basePath: dirname(__DIR__))
         web: __DIR__.'/../routes/web.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
+        then: static function (): void {
+            Route::get('hardflow-assets/{asset}', DocumentAssetController::class)->name('document-assets');
+        },
     )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->web(append: [

@@ -5,4 +5,4 @@
 </nav>
 @if(session('status'))<p class="rounded-xl bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">{{ session('status') }}</p>@endif
 @if($errors->any())<p role="alert" class="rounded-xl bg-rose-50 p-3 text-sm font-semibold text-rose-800">{{ $errors->first() }}</p>@endif
-<script defer src="{{ asset('stock.js') }}?v={{ filemtime(public_path('stock.js')) }}"></script>
+<script data-cfasync="false" defer src="{{ \App\Http\Controllers\DocumentAssetController::url('stock') }}"></script>

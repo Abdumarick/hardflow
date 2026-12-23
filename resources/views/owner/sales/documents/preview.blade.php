@@ -8,7 +8,7 @@
     @if($pdf ?? false)
         @include('owner.sales.documents.pdf-styles')
     @else
-        <link rel="stylesheet" href="{{ asset('print/sales.css') }}?v={{ filemtime(public_path('print/sales.css')) }}">
+        <link rel="stylesheet" href="{{ \App\Http\Controllers\DocumentAssetController::url('layout') }}">
         <style id="paper-rule">@page {size: A4; margin: 9mm}</style>
     @endif
 </head>
@@ -108,9 +108,9 @@
     @endforeach
     @unless($pdf)
     @if($checklist || in_array('receipt', $sheets, true))
-        <script src="{{ asset('print/qr.js') }}"></script>
+        <script data-cfasync="false" src="{{ \App\Http\Controllers\DocumentAssetController::url('qr') }}"></script>
     @endif
-    <script src="{{ asset('print/sales.js') }}?v={{ filemtime(public_path('print/sales.js')) }}"></script>
+    <script data-cfasync="false" src="{{ \App\Http\Controllers\DocumentAssetController::url('documents') }}"></script>
     @endunless
 </body>
 </html>

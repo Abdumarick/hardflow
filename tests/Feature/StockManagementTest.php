@@ -227,7 +227,7 @@ class StockManagementTest extends TestCase
         $this->act($this->owner);
         $this->postJson($url('credit'), ['revision' => 2, 'confirmed' => 1])->assertOk();
         $this->act($keeper);
-        $this->get(route('owner.stock.show', $sale))->assertOk()->assertSeeText('Review release');
+        $this->get(route('owner.stock.show', $sale))->assertOk()->assertSeeText('Review release')->assertSee('/hardflow-assets/stock?v=');
         $this->postJson($url('release'), ['revision' => 3, 'confirmed' => 1])->assertOk();
         $this->postJson($url('release'), ['revision' => 3, 'confirmed' => 1])->assertUnprocessable();
         $this->assertDatabaseCount('stock_movements', 3);

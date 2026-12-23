@@ -31,4 +31,4 @@
         <div role="status">{{ __('printing.loading') }}</div>
     </div>
 </dialog>
-<script defer src="{{ asset('print/modal.js') }}?v={{ filemtime(public_path('print/modal.js')) }}"></script>
+<script data-cfasync="false" defer src="{{ \App\Http\Controllers\DocumentAssetController::url('preview') }}"></script>

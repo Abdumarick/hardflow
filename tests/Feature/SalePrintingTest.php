@@ -70,7 +70,7 @@ class SalePrintingTest extends TestCase
         $this->get(route('owner.sales.index'))->assertOk()->assertSee('form="cart-review"', false)
             ->assertSee('class="cart-rows"', false)->assertSee(':data-cart-row="item.rowKey"', false)
             ->assertSee('this.revealProduct(key)')->assertDontSee('max-h-[28vh]')
-            ->assertSee('id="document-preview"', false)->assertSee('print/modal.js')
+            ->assertSee('id="document-preview"', false)->assertSee('/hardflow-assets/preview?v=')
             ->assertDontSee('id="cart-review" method="POST" target="_blank"', false)
             ->assertSee('x-model="item.printForCheck"', false)->assertSee('in reviewItems"', false)
             ->assertSeeText('Print all for checking')->assertSeeText('Print selected for checking')->assertSeeText('Clear ticks')
@@ -110,7 +110,7 @@ class SalePrintingTest extends TestCase
             ->assertSee('data-sales-document')->assertSee(route('owner.sales.documents', [$sale, 'kind' => 'order']));
         $this->get(route('owner.sales.show', $sale))->assertOk()->assertSeeText('Order checklist')->assertSeeText('Confirm without payment')
             ->assertSee('id="document-preview"', false)->assertSee('data-sales-document');
-        $this->get(route('owner.invoices.show', $sale))->assertOk()->assertSee('data-sales-document')->assertSee('print/modal.js');
+        $this->get(route('owner.invoices.show', $sale))->assertOk()->assertSee('data-sales-document')->assertSee('/hardflow-assets/preview?v=');
         $this->get(route('owner.sales.documents', $sale))->assertOk()->assertSeeText('NOT A RECEIPT')
             ->assertDontSee('id="review-confirm"', false);
         $this->get(route('owner.sales.documents', [$sale, 'kind' => 'invoice']))->assertOk()->assertSeeText('Invoice');
@@ -215,7 +215,8 @@ class SalePrintingTest extends TestCase
         $sale = $this->sale();
         app(ConfirmSaleAction::class)->execute($this->owner, $sale);
         $url = fn ($kind) => route('owner.sales.documents.download', [$sale, 'kind' => $kind]);
-        $this->get(route('owner.sales.documents', [$sale, 'kind' => 'copies']))->assertOk()->assertSeeText('Download PDF');
+        $this->get(route('owner.sales.documents', [$sale, 'kind' => 'copies']))->assertOk()->assertSeeText('Download PDF')
+            ->assertSee('/hardflow-assets/layout?v=')->assertSee('/hardflow-assets/qr?v=')->assertSee('/hardflow-assets/documents?v=');
         $payload = ['reference' => $sale->sale_number.'-CHECK-1', 'completed' => false, 'items' => [$sale->items()->first()->id]];
         $this->postJson($url('collection'), ['paper' => 'a4', 'reference' => 'old'] + $payload)->assertConflict();
         foreach (['a4', 'thermal'] as $paper) {

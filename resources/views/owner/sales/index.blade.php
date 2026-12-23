@@ -60,7 +60,7 @@
         @if($errors->any())<div class="mb-3 rounded-xl bg-rose-50 p-3 text-sm font-semibold text-rose-700">{{ $errors->first() }}</div>@endif
         @unless($quotationMode)
             @include('owner.stock.alerts',['audience'=>'seller'])
-            <script defer src="{{ asset('stock.js') }}"></script>
+            <script data-cfasync="false" defer src="{{ \App\Http\Controllers\DocumentAssetController::url('stock') }}"></script>
         @endunless
 
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2"><div class="flex flex-wrap gap-2"><button @click="screen='pos'" :class="screen==='pos'?'bg-blue-700 text-white':'bg-white text-slate-600'" class="rounded-lg border px-4 py-2 text-sm font-bold">{{ __('sales.new_sale') }}</button><button @click="screen='history'" :class="screen==='history'?'bg-blue-700 text-white':'bg-white text-slate-600'" class="rounded-lg border px-4 py-2 text-sm font-bold">{{ __('sales.documents') }}</button><button @click="screen='fulfillment'" :class="screen==='fulfillment'?'bg-blue-700 text-white':'bg-white text-slate-600'" class="rounded-lg border px-4 py-2 text-sm font-bold">{{ __('sales.fulfillment') }}</button><button @click="screen='customers'" :class="screen==='customers'?'bg-blue-700 text-white':'bg-white text-slate-600'" class="rounded-lg border px-4 py-2 text-sm font-bold">{{ __('sales.customers') }}</button></div><button x-show="held.length" @click="resumeHeld()" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-700"><span x-text="held.length"></span> {{ __('sales.held') }}</button></div>
