@@ -109,7 +109,19 @@
         qty: el.querySelector('[data-qty]'), short: el.querySelector('[data-short]'), tick: el.querySelector('[data-tick]'),
     }));
     const review = id('review-release');
+    const help = id('release-help');
     const message = id('save-status');
+
+    function explainRelease(any, invalid) {
+        if (stale) return help.dataset.stale;
+        if (invalid) {
+            return help.dataset.invalid.replace(':max', () => invalid.left + ' ' + invalid.el.dataset.unit)
+                .replace(':product', () => invalid.el.querySelector('h3').textContent);
+        }
+        if (failed) return help.dataset.retry;
+        if (busy || dirty) return help.dataset.wait;
+        return any ? '' : help.dataset.empty;
+    }
 
     function showRecordedStatus(row) {
         const inStock = row.el.querySelector('[data-in-stock]');
@@ -137,7 +149,15 @@
         }
         id('progress').textContent = full;
         const locked = busy || dirty || failed || stale;
-        if (review) review.disabled = !any || locked;
+        if (review) {
+            const invalid = rows.find(row => !row.qty.validity.valid);
+            review.disabled = !any || locked || !!invalid;
+            if (help) {
+                const reason = explainRelease(any, invalid);
+                if (help.textContent !== reason) help.textContent = reason;
+                help.hidden = !reason;
+            }
+        }
         if (stale) {
             for (const row of rows) row.tick.disabled = row.qty.disabled = row.short.disabled = true;
             id('release-review')?.close();

@@ -11,9 +11,11 @@ function control(dataset = {}) {
 }
 const ids = Object.fromEntries('progress remaining retry reload review-release save-status changed'.split(' ').map(name => [name, control()]));
 ids.picking = control({revision: '2', save: '/check', saved: 'Saved', saving: 'Saving', failed: 'Failed'});
+const help = ids['release-help'] = control({empty: 'Select items', wait: 'Saving', invalid: ':product max :max', retry: 'Retry', stale: 'Reload'});
 const articles = [1, 2].map(id => {
     const fields = Object.fromEntries(['qty','later','short','tick','report','report-action','reported','stock-summary','in-stock'].map(key => ['[data-' + key + ']', control()]));
-    return {...control({item: String(id), left: '4'}), fields, querySelector: key => fields[key]};
+    fields.h3 = {textContent: 'Cement'};
+    return {...control({item: String(id), left: '4', unit: 'bags'}), fields, querySelector: key => fields[key]};
 });
 let requests = [];
 let refresh;
@@ -43,10 +45,18 @@ const short = articles[1].fields['[data-short]'];
 const next = () => new Promise(resolve => setImmediate(resolve));
 async function test() {
     assert.equal(ids['review-release'].disabled, true);
+    assert.equal(help.textContent, 'Select items');
+    const qty = articles[0].fields['[data-qty]'];
+    qty.validity.valid = false;
+    qty.value = '5';
+    qty.input();
+    assert.equal(help.textContent, 'Cement max 4 bags');
+    qty.validity.valid = true;
     assert.equal(articles[0].fields['[data-report]'].hidden, false);
     assert.equal(articles[0].fields['[data-reported]'].hidden, true);
     tick.checked = true;
     tick.change();
+    assert.equal(help.textContent, 'Saving');
     assert.equal(articles[0].fields['[data-report]'].hidden, true);
     short.checked = true;
     short.change();
@@ -63,6 +73,7 @@ async function test() {
     requests[1].resolve({ok:true,json:async()=>({revision:4})});
     await next();
     assert.equal(ids['review-release'].disabled, false);
+    assert(help.hidden);
     for (const article of articles) {
         article.fields['[data-stock-summary]'].replaceChildren = function (text) { this.innerHTML = text; };
     }
@@ -79,8 +90,13 @@ async function test() {
     assert.equal(articles[1].fields['[data-in-stock]'].hidden, false);
     assert.equal(requests[2].body.lines[1].short, false);
     assert.equal(articles[1].fields['[data-report]'].hidden, true);
-    requests[2].resolve({ok:false,status:422,json:async()=>({errors:{order:['Stale']}})});
+    requests[2].resolve({ok:false,status:503,json:async()=>({})});
     await next();
+    assert.equal(help.textContent, 'Retry');
+    ids.retry.click();
+    requests[3].resolve({ok:false,status:422,json:async()=>({errors:{order:['Stale']}})});
+    await next();
+    assert.equal(help.textContent, 'Reload');
     assert(ids['review-release'].disabled && tick.disabled && !ids.reload.hidden);
     console.log('Stock checklist passed: serialized saves, filtering, shortages and stale release protection.');
 }

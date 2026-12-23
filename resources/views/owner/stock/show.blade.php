@@ -129,10 +129,16 @@
                 <a id="reload" hidden href="{{ url()->current() }}" class="font-bold text-blue-700 underline">{{ __('stock.reload') }}</a>
                 @if($mine)
                     @if($cleared)
-                        <button id="review-release" disabled class="w-full rounded-lg bg-blue-700 px-4 py-3 font-bold text-white disabled:opacity-50">{{ __('stock.review') }}</button>
+                        <p id="release-help" role="status" class="rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-900"
+                           data-empty="{{ __('stock.release_empty') }}" data-wait="{{ __('stock.release_wait') }}"
+                           data-invalid="{{ __('stock.release_invalid') }}" data-retry="{{ __('stock.release_retry') }}"
+                           data-stale="{{ __('stock.stale') }}">{{ __('stock.release_loading') }}</p>
+                        <button id="review-release" disabled aria-describedby="release-help" class="w-full rounded-lg bg-blue-700 px-4 py-3 font-bold text-white disabled:opacity-50">{{ __('stock.review') }}</button>
                     @else
-                        <p class="text-sm font-semibold text-amber-900">{{ __('stock.blocked') }}</p>
+                        <p class="text-sm font-semibold text-amber-900">{{ __('stock.'.($state==='draft'?'release_draft':'release_payment')) }}</p>
                     @endif
+                @elseif(!$closed)
+                    <p class="text-sm font-semibold text-amber-900">{{ $check?->assigned_to ? __('stock.release_assigned', ['keeper'=>$check->keeper?->name ?? __('stock.keeper')]) : __('stock.release_claim') }}</p>
                 @endif
             </div>
             @if($mine && $cleared)
