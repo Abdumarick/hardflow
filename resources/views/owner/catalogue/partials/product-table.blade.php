@@ -61,7 +61,7 @@
                         <td class="px-3 py-4"><span class="font-bold {{ $product->is_active ? 'text-emerald-600' : 'text-slate-400' }}">{{ $product->is_active ? __('catalogue.active') : __('catalogue.inactive') }}</span></td>
                         <td class="px-3 py-4">
                             <div class="flex gap-2">
-                                <button type="button" @click="panel='pricing'; $nextTick(() => document.getElementById('product-{{ $product->public_id }}')?.scrollIntoView({behavior:'smooth'}))" class="rounded-lg border px-3 py-2 text-xs font-bold text-blue-700">{{ __('catalogue.manage') }}</button>
+                                <a href="{{ route('owner.catalogue.products.manage', $product) }}" class="rounded-lg border px-3 py-2 text-xs font-bold text-blue-700">{{ __('catalogue.manage') }}</a>
                                 @if($deletion['status'] === 'safe' && $canUpdateProducts)
                                     <form method="POST" action="{{ route('owner.catalogue.products.destroy', $product) }}"
                                           data-confirm="{{ __('deletion.confirm', ['product' => $product->name]) }}" onsubmit="return confirm(this.dataset.confirm)">

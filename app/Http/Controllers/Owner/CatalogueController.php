@@ -95,12 +95,51 @@ class CatalogueController extends Controller
             'canResetProducts' => $request->user()->can('resetProducts', $business),
             'canUpdateProducts' => $request->user()->hasPermissionInBusiness(PermissionName::ProductsUpdate, $business),
             'productMetrics' => compact('totalProducts', 'activeProducts', 'lowStockProducts', 'stockValue'),
+            ...$this->editorOptions($business),
+            'importPreview' => $request->session()->get('product_import_preview'),
+        ]);
+    }
+
+    private function editorOptions(Business $business): array
+    {
+        return [
             'categories' => Category::query()->where('business_id', $business->id)->with('parent')->orderBy('name')->get(),
             'brands' => Brand::query()->where('business_id', $business->id)->orderBy('name')->get(),
             'units' => Unit::query()->where('business_id', $business->id)->orderBy('name')->get(),
             'priceLevels' => PriceLevel::query()->where('business_id', $business->id)->orderBy('name')->get(),
-            'importPreview' => $request->session()->get('product_import_preview'),
-        ]);
+        ];
+    }
+
+    public function manageProduct(Request $request, Product $product, TenantContext $tenant): View|RedirectResponse
+    {
+        Gate::authorize('view', $product);
+        $business = $tenant->businessOrFail();
+        $branch = $tenant->branch();
+        $catalogue = Product::where('business_id', $business->id);
+        $search = trim($request->string('search')->toString());
+        $matches = null;
+        if ($search !== '') {
+            $matches = (clone $catalogue)->search($search)->orderBy('name')->orderBy('id')
+                ->paginate(10, ['id', 'public_id', 'name', 'sku', 'barcode'])->withQueryString();
+            if ($matches->total() === 1 && $matches->first()) {
+                return redirect()->route('owner.catalogue.products.manage', $matches->first());
+            }
+        }
+
+        // The ID breaks ties between products that share the same name.
+        $neighbor = function (string $direction) use ($product, $catalogue) {
+            $operator = $direction === 'asc' ? '>' : '<';
+
+            return (clone $catalogue)->where(fn ($q) => $q->where('name', $operator, $product->name)
+                ->orWhere(fn ($same) => $same->where('name', $product->name)->where('id', $operator, $product->id)))
+                ->orderBy('name', $direction)->orderBy('id', $direction)->first(['public_id', 'name', 'sku']);
+        };
+        $previous = $neighbor('desc');
+        $next = $neighbor('asc');
+        $product->load('productUnits.unit', 'productUnits.prices.priceLevel');
+
+        return view('owner.catalogue.manage', compact('business', 'branch', 'product', 'previous', 'next', 'search', 'matches')
+            + $this->editorOptions($business));
     }
 
     public function import(Request $request, TenantContext $tenant, AnalyseProductCsvAction $action): RedirectResponse

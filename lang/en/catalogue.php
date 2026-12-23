@@ -1,6 +1,12 @@
 <?php
 
 return [
+    'find_another' => 'Find another product',
+    'find_product' => 'Search',
+    'all_products' => 'View all products',
+    'previous_product' => 'Previous product',
+    'next_product' => 'Next product',
+    'no_matches' => 'No matching products. Try another name, SKU or barcode.',
     'title' => 'Product catalogue', 'subtitle' => 'Products, units, conversions, price levels, and branch reorder thresholds.',
     'products_count' => ':count products', 'fix_errors' => 'Please correct the following:',
     'tabs' => ['products' => 'Products', 'setup' => 'Catalogue setup', 'pricing' => 'Pricing & units'],

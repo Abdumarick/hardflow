@@ -1,6 +1,12 @@
 <?php
 
 return [
+    'find_another' => 'Tafuta bidhaa nyingine',
+    'find_product' => 'Tafuta',
+    'all_products' => 'Tazama bidhaa zote',
+    'previous_product' => 'Bidhaa iliyotangulia',
+    'next_product' => 'Bidhaa inayofuata',
+    'no_matches' => 'Hakuna bidhaa inayolingana. Jaribu jina, SKU au msimbo mwingine.',
     'title' => 'Katalogi ya bidhaa', 'subtitle' => 'Bidhaa, vipimo, ubadilishaji, viwango vya bei na viwango vya kuagiza vya matawi.',
     'products_count' => 'Bidhaa :count', 'fix_errors' => 'Tafadhali sahihisha yafuatayo:',
     'tabs' => ['products' => 'Bidhaa', 'setup' => 'Mpangilio wa katalogi', 'pricing' => 'Bei na vipimo'],

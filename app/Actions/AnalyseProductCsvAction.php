@@ -34,7 +34,7 @@ class AnalyseProductCsvAction
         if (! is_array($rawHeader)) {
             throw ValidationException::withMessages(['file' => 'The CSV file is empty or unreadable.']);
         }
-        $header = array_map(fn ($value) => strtolower(trim((string) preg_replace('/^\xEF\xBB\xBF/', '', (string) CsvText::normalize($value)))), $rawHeader);
+        $header = CsvText::header($rawHeader);
         $this->validateHeader($header);
 
         $result = ['total' => 0, 'new' => 0, 'updates' => 0, 'unchanged' => 0, 'complete' => 0, 'incomplete' => 0, 'blocked' => 0, 'complete_rows' => [], 'update_rows' => [], 'warnings' => [], 'errors' => [], 'missing_references' => ['units' => []]];

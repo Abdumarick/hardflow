@@ -46,11 +46,7 @@ class ImportProductsFromCsvAction
         if (! is_array($rawHeader)) {
             throw ValidationException::withMessages(['file' => 'The CSV file is empty or unreadable.']);
         }
-        $header = array_map(function ($value): string {
-            $value = preg_replace('/^\xEF\xBB\xBF/', '', (string) CsvText::normalize($value));
-
-            return strtolower(trim($value));
-        }, $rawHeader);
+        $header = CsvText::header($rawHeader);
         if (in_array('', $header, true)) {
             throw ValidationException::withMessages(['file' => 'CSV column names cannot be empty. Download the current template and try again.']);
         }

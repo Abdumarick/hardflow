@@ -83,6 +83,7 @@ Route::middleware(['auth', 'verified', 'active'])->group(function () {
         Route::post('catalogue/brands', [CatalogueController::class, 'storeBrand'])->name('catalogue.brands.store');
         Route::post('catalogue/units', [CatalogueController::class, 'storeUnit'])->name('catalogue.units.store');
         Route::post('catalogue/price-levels', [CatalogueController::class, 'storePriceLevel'])->name('catalogue.price-levels.store');
+        Route::get('catalogue/products/{product}/manage', [CatalogueController::class, 'manageProduct'])->name('catalogue.products.manage');
         Route::post('catalogue/products', [CatalogueController::class, 'storeProduct'])->name('catalogue.products.store');
         Route::put('catalogue/products/{product}', [CatalogueController::class, 'updateProduct'])->name('catalogue.products.update');
         Route::put('catalogue/products/{product}/picture', [CatalogueController::class, 'updateProductPicture'])->name('catalogue.products.picture');

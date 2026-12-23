@@ -130,7 +130,7 @@ class ProductManagementTest extends TestCase
     {
         [$business, $owner, $session] = $this->fixture();
         Unit::query()->create(['business_id' => $business->id, 'name' => 'Piece', 'symbol' => 'pc']);
-        $csv = "\xEF\xBB\xBFname,sku,unit,retail_price\nHammer,HAM-1,pc,15000\n\n";
+        $csv = "\xEF\xBB\xBFname,sku,unit,retail_price,,,,,\nHammer,HAM-1,pc,15000,,,,,\n,,,,,,,,\n\n";
 
         $this->actingAs($owner)->withSession($session)->post(route('owner.catalogue.import'), [
             'file' => UploadedFile::fake()->createWithContent('excel-products.csv', $csv),
@@ -144,6 +144,17 @@ class ProductManagementTest extends TestCase
 
         $this->assertDatabaseHas('products', ['business_id' => $business->id, 'sku' => 'HAM-1']);
         $this->assertDatabaseCount('products', 1);
+    }
+
+    public function test_import_blocks_data_in_an_unnamed_trailing_column(): void
+    {
+        [$business, $owner, $session] = $this->fixture();
+        $this->actingAs($owner)->withSession($session)->post(route('owner.catalogue.import'), [
+            'file' => UploadedFile::fake()->createWithContent('products.csv', "name,unit,,\nHammer,pc,,15000\n"),
+        ])->assertRedirect();
+        $preview = $this->app['session']->get('product_import_preview');
+        $this->assertSame(1, $preview['blocked']);
+        $this->assertDatabaseCount('products', 0);
     }
 
     public function test_import_converts_windows_1252_product_text_to_utf8(): void
@@ -312,6 +323,31 @@ class ProductManagementTest extends TestCase
         $this->assertSame(1, $repeatPreview['unchanged']);
         $this->actingAs($owner)->delete(route('owner.catalogue.import.reject'), ['token' => $repeatPreview['token']]);
         $this->assertDatabaseCount('stock_adjustments', 1);
+    }
+
+    public function test_manage_opens_one_product_and_searches_the_business_catalogue(): void
+    {
+        [$business, $owner, $session] = $this->fixture();
+        app(TenantContext::class)->setForUser($owner, $business, $business->branches->first());
+        $unit = Unit::create(['business_id' => $business->id, 'name' => 'Piece', 'symbol' => 'pc']);
+        $create = fn ($name) => app(CreateProductAction::class)->execute($owner, $business, ['name' => $name, 'unit_id' => $unit->id]);
+        $a = $create('Blue hammer');
+        $b = $create('Red hammer');
+        $c = $create('Wire');
+        $url = fn ($item) => route('owner.catalogue.products.manage', $item);
+        $this->actingAs($owner)->withSession($session)->get(route('owner.catalogue.index'))->assertOk()->assertSee($url($b));
+        $this->get($url($b))->assertOk()->assertSee('Find another product')->assertSee('View all products')
+            ->assertSee($url($a))->assertSee($url($c))->assertSee('id="product-'.$b->public_id.'"', false)
+            ->assertDontSee('id="product-'.$a->public_id.'"', false)->assertDontSee('id="product-'.$c->public_id.'"', false);
+        $this->get($url($b).'?search=hammer')->assertOk()->assertSeeText('Blue hammer')->assertSeeText('Red hammer');
+        $this->get($url($b).'?search='.$c->sku)->assertRedirect($url($c));
+        $this->get($url($a).'?search=missing')->assertOk()->assertSeeText('No matching products');
+        $this->from($url($b))->put(route('owner.catalogue.minimum-stock.store', $b), ['minimum_stock' => 5])
+            ->assertSessionHasNoErrors()->assertRedirect($url($b));
+        $other = app(CreateBusinessAction::class)->execute(User::factory()->superAdmin()->create(), User::factory()->create(), ['name' => 'Other shop', 'code' => 'OTHER']);
+        $foreign = Product::create(['business_id' => $other->id, 'name' => 'Foreign hammer', 'sku' => 'FOREIGN']);
+        $this->get($url($foreign))->assertForbidden();
+        $this->get($url($b).'?search=hammer')->assertDontSeeText('Foreign hammer');
     }
 
     private function fixture(): array
