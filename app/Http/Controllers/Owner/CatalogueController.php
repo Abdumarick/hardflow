@@ -149,8 +149,16 @@ class CatalogueController extends Controller
         $business = $tenant->businessOrFail();
         $resetId = $this->latestReset($business->id);
         $analysis = $action->execute($request->user(), $business, $file, $tenant->branchId());
+        $disk = Storage::disk('local');
+        $path = $file->storeAs('product-imports', Str::uuid().'.csv', 'local');
+        if (! $path || ! is_file($disk->path($path)) || ! is_readable($disk->path($path))
+            || filesize($disk->path($path)) !== $file->getSize()) {
+            if ($path) {
+                $disk->delete($path);
+            }
+            throw ValidationException::withMessages(['file' => __('catalogue.import_storage_error')]);
+        }
         $this->discardPendingImport($request);
-        $path = $file->storeAs('product-imports', Str::uuid().'.csv');
         $request->session()->put('product_import_preview', $analysis + [
             'reset_id' => $resetId,
             'token' => (string) Str::uuid(),
@@ -212,9 +220,7 @@ class CatalogueController extends Controller
         if ($preview['blocked'] > 0 || ($preview['skipped'] ?? 0) >= $preview['total'] || ! isset($preview['match_digest'])) {
             throw ValidationException::withMessages(['file' => 'Recheck the CSV and resolve blocked rows before approval. At least one row must remain.']);
         }
-        $path = Storage::path($preview['path']);
-        abort_unless(is_file($path), 410, 'The pending import file has expired. Upload it again.');
-        $file = new UploadedFile($path, $preview['filename'], 'text/csv', null, true);
+        $file = $this->pendingImportFile($request, $preview);
         $summary = $action->execute($request->user(), $tenant->businessOrFail(), $file, $preview);
         $this->discardPendingImport($request);
 
@@ -235,6 +241,7 @@ class CatalogueController extends Controller
         Gate::authorize('create', Product::class);
         $preview = $this->pendingImportOrFail($request, $tenant);
         $business = $this->authorizeReferenceUpdate($request, $tenant);
+        $this->pendingImportFile($request, $preview);
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255', Rule::unique('units')->where('business_id', $business->id)],
             'symbol' => ['required', 'string', 'max:20', Rule::unique('units')->where('business_id', $business->id)],
@@ -252,6 +259,7 @@ class CatalogueController extends Controller
         Gate::authorize('create', Product::class);
         $preview = $this->pendingImportOrFail($request, $tenant);
         $business = $this->authorizeReferenceUpdate($request, $tenant);
+        $this->pendingImportFile($request, $preview);
         $missingUnits = collect($preview['missing_references']['units'] ?? [])->filter(fn ($unit) => is_string($unit) && filled($unit))->values();
         abort_if($missingUnits->isEmpty(), 422, 'There are no missing units to register for this import.');
 
@@ -263,9 +271,7 @@ class CatalogueController extends Controller
             return back()->with('status', "{$registered} missing unit(s) were registered. Review the checked rows before approval.");
         }
 
-        $path = Storage::path($preview['path']);
-        abort_unless(is_file($path), 410, 'The pending import file has expired. Upload it again.');
-        $file = new UploadedFile($path, $preview['filename'], 'text/csv', null, true);
+        $file = $this->pendingImportFile($request, $preview);
         $summary = $importAction->execute($request->user(), $business, $file, $preview);
         $this->discardPendingImport($request);
 
@@ -319,6 +325,9 @@ class CatalogueController extends Controller
     private function pendingImportOrFail(Request $request, TenantContext $tenant): array
     {
         $preview = $request->session()->get('product_import_preview');
+        if ($preview === null) {
+            throw ValidationException::withMessages(['file' => __('catalogue.import_expired')]);
+        }
         abort_unless(is_array($preview)
             && hash_equals((string) ($preview['token'] ?? ''), $request->string('token')->toString())
             && (int) ($preview['business_id'] ?? 0) === $tenant->businessId()
@@ -346,17 +355,26 @@ class CatalogueController extends Controller
     private function discardPendingImport(Request $request): void
     {
         $preview = $request->session()->pull('product_import_preview');
-        if (is_array($preview) && isset($preview['path'])) {
-            Storage::delete($preview['path']);
+        if (is_array($preview) && ! empty($preview['path'])) {
+            Storage::disk('local')->delete($preview['path']);
         }
+    }
+
+    private function pendingImportFile(Request $request, array $preview): UploadedFile
+    {
+        $path = ! empty($preview['path']) ? Storage::disk('local')->path($preview['path']) : null;
+        if (! $path || ! is_file($path) || ! is_readable($path)) {
+            $request->session()->forget('product_import_preview');
+            throw ValidationException::withMessages(['file' => __('catalogue.import_expired')]);
+        }
+
+        return new UploadedFile($path, $preview['filename'], 'text/csv', null, true);
     }
 
     /** @param array<string,mixed> $preview */
     private function refreshPendingImport(Request $request, TenantContext $tenant, AnalyseProductCsvAction $action, array $preview): void
     {
-        $path = Storage::path($preview['path']);
-        abort_unless(is_file($path), 410, 'The pending import file has expired. Upload it again.');
-        $file = new UploadedFile($path, $preview['filename'], 'text/csv', null, true);
+        $file = $this->pendingImportFile($request, $preview);
         $analysis = $action->execute($request->user(), $tenant->businessOrFail(), $file, $tenant->branchId(), $preview['decisions'] ?? []);
         $request->session()->put('product_import_preview', array_merge($preview, $analysis, ['token' => (string) Str::uuid()]));
     }

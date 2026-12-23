@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'import_expired' => 'This CSV review is no longer available. Check your catalogue for products already saved. If any are missing, use Import products to upload and review the CSV again.',
+    'import_storage_error' => 'HardFlow could not save the CSV for review. Check the server storage space and permissions, then try again.',
     'find_another' => 'Find another product',
     'find_product' => 'Search',
     'all_products' => 'View all products',

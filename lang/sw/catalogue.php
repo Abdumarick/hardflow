@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'import_expired' => 'Hakiki ya CSV haipatikani tena. Angalia bidhaa zilizohifadhiwa kwenye katalogi. Ikiwa kuna bidhaa zinazokosekana, pakia na uhakiki CSV tena.',
+    'import_storage_error' => 'HardFlow imeshindwa kuhifadhi CSV kwa uhakiki. Angalia nafasi na ruhusa za kuhifadhi kwenye seva, kisha jaribu tena.',
     'find_another' => 'Tafuta bidhaa nyingine',
     'find_product' => 'Tafuta',
     'all_products' => 'Tazama bidhaa zote',

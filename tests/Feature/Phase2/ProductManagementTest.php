@@ -126,8 +126,34 @@ class ProductManagementTest extends TestCase
         $this->assertNull($this->app['session']->get('product_import_preview'));
     }
 
+    public function test_missing_csv_clears_review_before_approval_rechecking_or_unit_creation(): void
+    {
+        Storage::fake('local');
+        [$business, $owner, $session] = $this->fixture();
+        Unit::create(['business_id' => $business->id, 'name' => 'Piece', 'symbol' => 'pc']);
+        $this->actingAs($owner)->withSession($session);
+        foreach (['approve', 'recheck', 'continue', 'units.store'] as $operation) {
+            $unit = $operation === 'approve' ? 'pc' : 'carton';
+            $this->post(route('owner.catalogue.import'), [
+                'file' => UploadedFile::fake()->createWithContent('stock.csv', "name,unit\nHammer,$unit\n"),
+            ])->assertSessionHasNoErrors();
+            $preview = session('product_import_preview');
+            Storage::disk('local')->delete($preview['path']);
+            $this->from(route('owner.catalogue.index'))->post(route('owner.catalogue.import.'.$operation), [
+                'token' => $preview['token'], 'name' => 'Carton', 'symbol' => 'ct',
+            ])->assertRedirect(route('owner.catalogue.index'))->assertSessionMissing('product_import_preview')
+                ->assertSessionHasErrors(['file' => __('catalogue.import_expired')]);
+            $this->get(route('owner.catalogue.index'))->assertOk()->assertSeeText(__('catalogue.import_expired'));
+        }
+        $this->assertDatabaseCount('products', 0);
+        $this->assertDatabaseCount('units', 1);
+    }
+
     public function test_import_accepts_an_excel_utf8_bom_and_ignores_blank_lines(): void
     {
+        Storage::fake('local');
+        config(['filesystems.default' => 'public']);
+        Storage::fake('public');
         [$business, $owner, $session] = $this->fixture();
         Unit::query()->create(['business_id' => $business->id, 'name' => 'Piece', 'symbol' => 'pc']);
         $csv = "\xEF\xBB\xBFname,sku,unit,retail_price,,,,,\nHammer,HAM-1,pc,15000,,,,,\n,,,,,,,,\n\n";
@@ -139,9 +165,12 @@ class ProductManagementTest extends TestCase
         $preview = $this->app['session']->get('product_import_preview');
         $this->assertSame(1, $preview['incomplete']);
         $this->assertSame(0, $preview['blocked']);
+        Storage::disk('local')->assertExists($preview['path']);
+        Storage::disk('public')->assertMissing($preview['path']);
         $this->actingAs($owner)->post(route('owner.catalogue.import.approve'), ['token' => $preview['token']])
             ->assertRedirect()->assertSessionHas('status');
 
+        Storage::disk('local')->assertMissing($preview['path']);
         $this->assertDatabaseHas('products', ['business_id' => $business->id, 'sku' => 'HAM-1']);
         $this->assertDatabaseCount('products', 1);
     }
